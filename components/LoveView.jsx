@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
+import { animate, stagger } from "animejs";
+import "../css/love.css";
 
 const LoveMap = dynamic(() => import("./LoveMap.jsx"), { ssr: false });
 
@@ -13,8 +15,11 @@ export default function LoveView() {
   const [status, setStatus] = useState("loading");
   const [answers, setAnswers] = useState({});
   const [playing, setPlaying] = useState(false);
+  const [activeSlide, setActiveSlide] = useState(0);
+
+  const mainRef = useRef(null);
   const audioRef = useRef(null);
-  const statsRef = useRef(null);
+  const animatedSetRef = useRef(new Set());
 
   useEffect(() => {
     async function loadContent() {
@@ -38,6 +43,50 @@ export default function LoveView() {
     loadContent();
   }, []);
 
+  // 监听每一屏进入视口：更新右侧进度点 + 触发 animejs 交错入场动效
+  useEffect(() => {
+    if (status !== "ready" || !mainRef.current) return;
+
+    const slides = Array.from(mainRef.current.querySelectorAll("[data-slide]"));
+    if (slides.length === 0) return;
+
+    function runEnterAnimation(slideEl, index) {
+      if (animatedSetRef.current.has(index)) return;
+      animatedSetRef.current.add(index);
+
+      const targets = slideEl.querySelectorAll("[data-anim]");
+      if (targets.length === 0) return;
+
+      const isLetter = slideEl.dataset.slide === "letter";
+      animate(targets, {
+        opacity: [0, 1],
+        translateY: [isLetter ? 14 : 22, 0],
+        duration: isLetter ? 850 : 700,
+        delay: stagger(isLetter ? 240 : 110),
+        ease: "outCubic",
+      });
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const idx = Number(entry.target.dataset.slideIndex);
+            setActiveSlide(idx);
+            runEnterAnimation(entry.target, idx);
+          }
+        });
+      },
+      { root: mainRef.current, threshold: 0.55 }
+    );
+
+    slides.forEach((el) => observer.observe(el));
+    // 首屏立刻播放入场动画
+    runEnterAnimation(slides[0], 0);
+
+    return () => observer.disconnect();
+  }, [status, data]);
+
   async function toggleBgm() {
     const audio = audioRef.current;
     if (!audio) return;
@@ -54,6 +103,11 @@ export default function LoveView() {
     }
   }
 
+  function scrollToSlide(index) {
+    const target = mainRef.current?.querySelector(`[data-slide-index="${index}"]`);
+    target?.scrollIntoView({ behavior: "smooth" });
+  }
+
   async function handleStartJourney() {
     if (audioRef.current && !playing) {
       try {
@@ -63,27 +117,31 @@ export default function LoveView() {
         // 浏览器拦截时忽略，用户仍可点右上角按钮开启
       }
     }
-    statsRef.current?.scrollIntoView({ behavior: "smooth" });
+    scrollToSlide(1);
   }
 
   if (status === "loading") {
     return (
-      <main style={centerPageStyle}>
-        <p style={{ color: "#9d174d", fontSize: "16px" }}>正在打开秘密空间…</p>
+      <main className="love-center">
+        <p className="love-serif" style={{ color: "#9d174d", fontSize: "16px" }}>
+          正在打开秘密空间…
+        </p>
       </main>
     );
   }
 
   if (status === "locked") {
     return (
-      <main style={centerPageStyle}>
-        <div style={cardStyle}>
-          <p style={{ fontSize: "28px", margin: "0 0 8px" }}>🔒</p>
-          <h2 style={{ margin: "0 0 8px", color: "#881337" }}>这里藏着一个秘密</h2>
-          <p style={{ margin: "0 0 20px", color: "#6b7280", fontSize: "14px" }}>
+      <main className="love-center">
+        <div className="love-lock-card">
+          <p style={{ fontSize: "30px", margin: "0 0 10px" }}>🔒</p>
+          <h2 className="love-serif" style={{ margin: "0 0 10px", color: "#881337" }}>
+            这里藏着一个秘密
+          </h2>
+          <p style={{ margin: "0 0 24px", color: "#6b7280", fontSize: "14px", lineHeight: 1.6 }}>
             请先去文字实验室输入我们的专属暗号，才能解锁这扇门。
           </p>
-          <Link href="/text-lab" style={buttonStyle}>
+          <Link href="/text-lab" className="love-primary-btn">
             去输入暗号
           </Link>
         </div>
@@ -93,7 +151,7 @@ export default function LoveView() {
 
   if (status === "error" || !data) {
     return (
-      <main style={centerPageStyle}>
+      <main className="love-center">
         <p style={{ color: "#6b7280" }}>内容加载失败，请稍后刷新重试。</p>
       </main>
     );
@@ -103,218 +161,170 @@ export default function LoveView() {
     ? `${API}/api/love/media/${encodeURIComponent(data.bgm.filename)}`
     : "";
 
+  const hasFootprints = Boolean(data.footprints?.length);
+  const quizList = data.quiz || [];
+  const totalSlides = 2 + (hasFootprints ? 1 : 0) + quizList.length + 1;
+  let slideCursor = 0;
+
   return (
-    <main
-      style={{
-        height: "100dvh",
-        overflowY: "auto",
-        scrollSnapType: "y mandatory",
-        background: "linear-gradient(180deg, #fff1f2 0%, #ffe4e6 50%, #fdf2f8 100%)",
-        color: "#4c0519",
-        position: "relative",
-      }}
-    >
-      {/* 右上角悬浮 BGM 按钮 */}
+    <main ref={mainRef} className="love-page">
+      {/* 右上角悬浮 BGM 胶囊 */}
       {bgmUrl && (
         <>
           <audio ref={audioRef} src={bgmUrl} loop preload="none" />
           <button
             type="button"
+            className="love-bgm-btn"
             onClick={toggleBgm}
             aria-label={playing ? "暂停背景音乐" : "播放背景音乐"}
             title={data.bgm?.title || "背景音乐"}
-            style={{
-              position: "fixed",
-              top: "16px",
-              right: "16px",
-              zIndex: 50,
-              padding: "8px 14px",
-              borderRadius: "999px",
-              border: "1px solid #fda4af",
-              background: "rgba(255, 255, 255, 0.88)",
-              backdropFilter: "blur(8px)",
-              color: "#9f1239",
-              fontSize: "13px",
-              fontWeight: 600,
-              cursor: "pointer",
-              boxShadow: "0 4px 12px rgba(159, 18, 57, 0.12)",
-            }}
           >
-            {playing ? "🎵 播放中" : "🔇 开启音乐"}
+            <span className={`love-bgm-disc ${playing ? "is-spinning" : ""}`}>
+              {playing ? "💿" : "🔇"}
+            </span>
+            <span>{playing ? "播放中" : "开启音乐"}</span>
           </button>
         </>
       )}
 
-      {/* 第 1 页：封面 */}
-      <section style={slideStyle}>
-        <p style={kickerStyle}>ANNIVERSARY</p>
-        <h1 style={{ fontSize: "32px", margin: "8px 0 12px", textAlign: "center" }}>
+      {/* 右侧极简分屏进度点 */}
+      <nav className="love-dots" aria-label="页面进度">
+        {Array.from({ length: totalSlides }).map((_, idx) => (
+          <button
+            key={idx}
+            type="button"
+            aria-label={`跳到第 ${idx + 1} 页`}
+            className={`love-dot ${activeSlide === idx ? "is-active" : ""}`}
+            onClick={() => scrollToSlide(idx)}
+          />
+        ))}
+      </nav>
+
+      {/* 第 1 屏：封面 */}
+      <section className="love-slide" data-slide="cover" data-slide-index={slideCursor++}>
+        <span className="love-cover-badge" data-anim style={{ opacity: 0 }}>
+          1ST ANNIVERSARY
+        </span>
+        <h1 className="love-cover-title love-serif" data-anim style={{ opacity: 0 }}>
           {data.title}
         </h1>
-        <p style={{ color: "#9f1239", margin: "0 0 32px" }}>
-          Since {data.start_date}
+        <p className="love-cover-date" data-anim style={{ opacity: 0 }}>
+          SINCE {data.start_date}
         </p>
-        <button
-          type="button"
-          onClick={handleStartJourney}
-          style={{ ...buttonStyle, border: "none", cursor: "pointer" }}
-        >
-          开启这一年的回忆 ↓
-        </button>
+        <div data-anim style={{ opacity: 0 }}>
+          <button type="button" className="love-primary-btn" onClick={handleStartJourney}>
+            开启这一年的回忆 ↓
+          </button>
+        </div>
+        <span className="love-scroll-hint">向上滑动继续</span>
       </section>
 
-      {/* 第 2 页：数据回忆 */}
-      <section ref={statsRef} style={slideStyle}>
-        <p style={kickerStyle}>OUR NUMBERS</p>
-        <h2 style={{ margin: "0 0 24px" }}>这一年的足迹</h2>
-        <div style={{ width: "100%", maxWidth: "360px", display: "grid", gap: "14px" }}>
+      {/* 第 2 屏：年度数据回忆 */}
+      <section className="love-slide" data-slide="stats" data-slide-index={slideCursor++}>
+        <p className="love-kicker" data-anim style={{ opacity: 0 }}>OUR NUMBERS</p>
+        <h2 className="love-heading love-serif" data-anim style={{ opacity: 0 }}>
+          这一年的足迹
+        </h2>
+        <p className="love-sub" data-anim style={{ opacity: 0 }}>
+          把平凡日子里的每一次心动，都折算成数字
+        </p>
+        <div className="love-stats-grid">
           {(data.stats || []).map((item, idx) => (
-            <div key={idx} style={cardStyle}>
-              <div style={{ fontSize: "13px", color: "#9f1239" }}>{item.label}</div>
-              <div style={{ fontSize: "26px", fontWeight: 700, marginTop: "4px" }}>
-                {item.value}
-              </div>
+            <div key={idx} className="love-stat-card" data-anim style={{ opacity: 0 }}>
+              <div className="love-stat-label">{item.label}</div>
+              <div className="love-stat-value love-serif">{item.value}</div>
             </div>
           ))}
         </div>
       </section>
 
-      {/* 时空足迹互动地图 */}
-      {data.footprints?.length > 0 && (
-        <section style={slideStyle}>
-          <p style={kickerStyle}>OUR FOOTPRINTS</p>
-          <h2 style={{ margin: "0 0 6px" }}>时空足迹</h2>
-          <p style={{ margin: "0 0 18px", fontSize: "13px", color: "#9f1239", opacity: 0.8 }}>
-            点击地图上的坐标或城市，重温那一天的回忆
+      {/* 第 3 屏：时空足迹互动地图 + 拍立得 */}
+      {hasFootprints && (
+        <section className="love-slide" data-slide="map" data-slide-index={slideCursor++}>
+          <p className="love-kicker" data-anim style={{ opacity: 0 }}>OUR FOOTPRINTS</p>
+          <h2 className="love-heading love-serif" data-anim style={{ opacity: 0 }}>
+            时空足迹
+          </h2>
+          <p className="love-sub" data-anim style={{ opacity: 0 }}>
+            点击城市切换足迹，点开底部照片查看拍立得回忆
           </p>
-          <LoveMap footprints={data.footprints} />
+          <div style={{ width: "100%", display: "flex", justifyContent: "center" }} data-anim>
+            <LoveMap footprints={data.footprints} />
+          </div>
         </section>
       )}
 
-      {/* 第 4 页：默契小问答 */}
-      {(data.quiz || []).map((q, qIdx) => {
+      {/* 第 4 屏：默契小问答 */}
+      {quizList.map((q, qIdx) => {
         const picked = answers[qIdx];
         const isAnswered = picked !== undefined;
         const isRight = picked === q.answer_index;
         return (
-          <section key={qIdx} style={slideStyle}>
-            <p style={kickerStyle}>QUIZ {qIdx + 1}</p>
-            <h2 style={{ margin: "0 0 20px", textAlign: "center", maxWidth: "360px" }}>
+          <section
+            key={qIdx}
+            className="love-slide"
+            data-slide={`quiz-${qIdx}`}
+            data-slide-index={slideCursor++}
+          >
+            <p className="love-kicker" data-anim style={{ opacity: 0 }}>
+              QUIZ 0{qIdx + 1}
+            </p>
+            <h2
+              className="love-heading love-serif"
+              style={{ maxWidth: "360px", marginBottom: "24px", opacity: 0 }}
+              data-anim
+            >
               {q.question}
             </h2>
-            <div style={{ width: "100%", maxWidth: "360px", display: "grid", gap: "10px" }}>
+            <div className="love-quiz-box">
               {q.options.map((opt, oIdx) => (
                 <button
                   key={oIdx}
                   type="button"
+                  data-anim
+                  style={{ opacity: 0 }}
                   onClick={() => setAnswers((prev) => ({ ...prev, [qIdx]: oIdx }))}
-                  style={{
-                    padding: "12px 16px",
-                    borderRadius: "12px",
-                    border: picked === oIdx ? "2px solid #e11d48" : "1px solid #fecdd3",
-                    background: picked === oIdx ? "#fff1f2" : "#ffffff",
-                    color: "#4c0519",
-                    fontSize: "15px",
-                    cursor: "pointer",
-                    textAlign: "left",
-                  }}
+                  className={`love-quiz-opt ${picked === oIdx ? "is-picked" : ""}`}
                 >
                   {opt}
                 </button>
               ))}
             </div>
             {isAnswered && (
-              <p
-                style={{
-                  marginTop: "18px",
-                  maxWidth: "360px",
-                  textAlign: "center",
-                  color: isRight ? "#15803d" : "#be123c",
-                  fontWeight: 600,
-                }}
-              >
+              <div className={`love-quiz-reply ${isRight ? "is-right" : "is-wrong"}`}>
                 {isRight ? q.right_reply : q.wrong_reply}
-              </p>
+              </div>
             )}
           </section>
         );
       })}
 
-      {/* 第 5 页：结尾情书 + 电子票根 */}
-      <section style={slideStyle}>
-        <div style={{ ...cardStyle, width: "100%", maxWidth: "380px", textAlign: "left" }}>
-          <p style={{ fontWeight: 700, marginTop: 0 }}>{data.letter?.greeting}</p>
-          {(data.letter?.paragraphs || []).map((p, idx) => (
-            <p key={idx} style={{ lineHeight: 1.8, fontSize: "15px", margin: "10px 0" }}>
-              {p}
+      {/* 第 5 屏：信纸情书 + 真实缺口电子票根 */}
+      <section className="love-slide" data-slide="letter" data-slide-index={slideCursor++}>
+        <p className="love-kicker" data-anim style={{ opacity: 0 }}>A LETTER FOR YOU</p>
+        <div className="love-letter-wrap">
+          <div className="love-letter-paper">
+            <p className="love-letter-greeting love-serif" data-anim style={{ opacity: 0 }}>
+              {data.letter?.greeting}
             </p>
-          ))}
-          <p style={{ textAlign: "right", fontWeight: 600, marginTop: "20px" }}>
-            —— {data.letter?.signature}
-          </p>
-          <div
-            style={{
-              marginTop: "20px",
-              paddingTop: "14px",
-              borderTop: "1px dashed #fda4af",
-              display: "flex",
-              justifyContent: "space-between",
-              fontSize: "12px",
-              color: "#9f1239",
-            }}
-          >
-            <span>一周年纪念电子票根</span>
-            <span>{data.letter?.ticket_no}</span>
+            {(data.letter?.paragraphs || []).map((p, idx) => (
+              <p key={idx} className="love-letter-p love-serif" data-anim style={{ opacity: 0 }}>
+                {p}
+              </p>
+            ))}
+            <p className="love-letter-sign love-serif" data-anim style={{ opacity: 0 }}>
+              —— {data.letter?.signature}
+            </p>
+          </div>
+          <div className="love-ticket-stub" data-anim style={{ opacity: 0 }}>
+            <div>
+              <div className="love-ticket-title">一周年纪念电子票根</div>
+              <div className="love-ticket-sub">ADMIT TWO · SINCE {data.start_date}</div>
+            </div>
+            <span className="love-ticket-no">{data.letter?.ticket_no}</span>
           </div>
         </div>
       </section>
     </main>
   );
 }
-
-const centerPageStyle = {
-  minHeight: "100dvh",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  padding: "24px",
-  background: "#fff1f2",
-};
-
-const slideStyle = {
-  minHeight: "100dvh",
-  scrollSnapAlign: "start",
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-  justifyContent: "center",
-  padding: "32px 20px",
-  boxSizing: "border-box",
-};
-
-const cardStyle = {
-  background: "rgba(255, 255, 255, 0.88)",
-  borderRadius: "16px",
-  padding: "20px",
-  boxShadow: "0 8px 24px rgba(159, 18, 57, 0.08)",
-  textAlign: "center",
-};
-
-const kickerStyle = {
-  fontSize: "12px",
-  letterSpacing: "0.2em",
-  color: "#e11d48",
-  margin: "0 0 8px",
-  fontWeight: 700,
-};
-
-const buttonStyle = {
-  display: "inline-block",
-  padding: "10px 22px",
-  borderRadius: "999px",
-  background: "#e11d48",
-  color: "#fff",
-  textDecoration: "none",
-  fontWeight: 600,
-  fontSize: "14px",
-};
