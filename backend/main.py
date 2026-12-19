@@ -1,11 +1,14 @@
 import os
+import hmac
+import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Query, Request, Response
+from fastapi import FastAPI, Query, Request, Response, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pypinyin import lazy_pinyin, Style
 from pydantic import BaseModel, Field, field_validator
 from snownlp import SnowNLP
@@ -73,11 +76,45 @@ def score_label(score: float) -> str:
     else:
         return "中性"
 
+LOVE_CONTENT_PATH = Path(__file__).resolve().parent / "data" / "love_content.json"
+LOVE_COOKIE_NAME = "love_token"
+
+def _get_love_secret(key: str) -> str:
+    return os.getenv(key, "").strip()
+
+def _is_love_unlocked(request: Request) -> bool:
+    expected = _get_love_secret("LOVE_ACCESS_TOKEN")
+    token = request.cookies.get(LOVE_COOKIE_NAME, "")
+    return bool(expected and token and hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")))
 
 @app.post("/api/analyze")
 def analyze(req: AnalyzeRequest, request: Request, response: Response):
     sid = get_session_id(request, response)
     text = req.text
+
+    # --- 新增：暗号彩蛋拦截 ---
+    passphrase = _get_love_secret("LOVE_PASSPHRASE")
+    access_token = _get_love_secret("LOVE_ACCESS_TOKEN")
+    if passphrase and access_token and hmac.compare_digest(text.encode("utf-8"), passphrase.encode("utf-8")):
+        response.set_cookie(
+            LOVE_COOKIE_NAME,
+            access_token,
+            httponly=True,
+            samesite="lax",
+            max_age=60 * 60 * 24 * 30,
+        )
+        return {
+            "text": text,
+            "score": 1.0,
+            "label": "偏爱溢出 10000%",
+            "pinyin": " ".join(lazy_pinyin(text, style=Style.TONE)),
+            "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "easter_egg": True,
+            "egg_message": "检测到专属暗号，秘密空间已为你开启",
+            "unlock_path": "/love",
+        }
+    # --- 彩蛋拦截结束，下面保持原有逻辑不变 ---
+
     score = round(SnowNLP(text).sentiments, 2)
     result = {
         "text": text,
@@ -93,6 +130,29 @@ def analyze(req: AnalyzeRequest, request: Request, response: Response):
 def history(request: Request, response: Response, limit: int = Query(default=10, ge=1, le=100)):
     sid = get_session_id(request, response)
     return list_analyses(sid, limit)    # 只回这个会话自己的
+
+@app.get("/api/love/content")
+def love_content(request: Request):
+    if not _is_love_unlocked(request):
+        raise HTTPException(status_code=401, detail="请先在文字实验室输入专属暗号")
+    if not LOVE_CONTENT_PATH.exists():
+        raise HTTPException(status_code=404, detail="纪念页内容尚未配置")
+    return json.loads(LOVE_CONTENT_PATH.read_text(encoding="utf-8"))
+
+LOVE_MEDIA_DIR = (Path(__file__).resolve().parent / "data" / "love_media").resolve()
+
+@app.get("/api/love/media/{filename}")
+def love_media(filename: str, request: Request):
+    if not _is_love_unlocked(request):
+        raise HTTPException(status_code=401, detail="请先在文字实验室输入专属暗号")
+
+    # 只取纯文件名并校验最终路径仍在 love_media 目录内，防止路径穿越
+    safe_name = Path(filename).name
+    file_path = (LOVE_MEDIA_DIR / safe_name).resolve()
+    if not file_path.is_relative_to(LOVE_MEDIA_DIR) or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="媒体文件不存在")
+
+    return FileResponse(file_path)
 
 
 @app.get("/api/health")

@@ -6,18 +6,18 @@ from pathlib import Path
 from typing import Any
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_DATABASE_PATH = Path(__file__).resolve().parent / "data" / "app.db"
+BACKEND_DIR = Path(__file__).resolve().parent
+DEFAULT_DATABASE_PATH = BACKEND_DIR / "data" / "app.db"
 
 
 def get_database_path() -> Path:
-    configured_path = os.getenv("DATABASE_PATH")
+    configured_path = os.getenv("DATABASE_PATH", "").strip()
     if not configured_path:
         return DEFAULT_DATABASE_PATH
 
     database_path = Path(configured_path).expanduser()
     if not database_path.is_absolute():
-        database_path = PROJECT_ROOT / database_path
+        database_path = BACKEND_DIR / database_path
     return database_path.resolve()
 
 @contextmanager
