@@ -11,6 +11,7 @@ export default function LoveMap({ footprints = [] }) {
   const [isTouring, setIsTouring] = useState(false);
   const [modalPhotoIdx, setModalPhotoIdx] = useState(null); // null 表示未打开拍立得弹窗
   const [isFlipped, setIsFlipped] = useState(false);
+  const [showFlipHint, setShowFlipHint] = useState(true);
 
   const mapContainerRef = useRef(null);
   const mapRef = useRef(null);
@@ -153,6 +154,24 @@ export default function LoveMap({ footprints = [] }) {
         .polaroid-develop {
           animation: polaroidDevelop 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
+        /* 显影收尾时的微晃暗示动效 */
+        @keyframes polaroidFlipHint {
+          0%, 100% {
+            transform: rotateY(0deg);
+          }
+          35% {
+            transform: rotateY(22deg);
+          }
+          65% {
+            transform: rotateY(-7deg);
+          }
+          85% {
+            transform: rotateY(3deg);
+          }
+        }
+        .polaroid-flip-hint {
+          animation: polaroidFlipHint 0.9s cubic-bezier(0.22, 1, 0.36, 1) 1.05s 1;
+        }
       `}</style>
 
       {/* 大尺寸沉浸式地图容器 */}
@@ -279,7 +298,7 @@ export default function LoveMap({ footprints = [] }) {
         </div>
       </div>
 
-      {/* 全屏拍立得放大弹窗（带显影动效 + 3D 翻转 + 城市邮戳） */}
+      {/* 全屏拍立得放大弹窗（带显影动效 + 微晃暗示 + 3D 翻转 + 城市邮戳） */}
       {modalPhoto && (
         <div
           onClick={() => setModalPhotoIdx(null)}
@@ -299,6 +318,7 @@ export default function LoveMap({ footprints = [] }) {
           <div
             onClick={(e) => {
               e.stopPropagation();
+              setShowFlipHint(false);
               setIsFlipped((f) => !f);
             }}
             style={{
@@ -308,125 +328,129 @@ export default function LoveMap({ footprints = [] }) {
               cursor: "pointer",
             }}
           >
+            {/* 微晃暗示层：独立于翻转层，互不冲突 */}
             <div
+              key={modalPhoto.filename}
+              className={showFlipHint ? "polaroid-flip-hint" : ""}
               style={{
-                position: "relative",
                 width: "100%",
                 height: "100%",
-                transition: "transform 0.65s cubic-bezier(0.22, 1, 0.36, 1)",
                 transformStyle: "preserve-3d",
-                transform: isFlipped ? "rotateY(180deg)" : "rotateY(0deg)",
               }}
             >
-              {/* 正面：显影拍立得 */}
+              {/* 3D 翻转层 */}
               <div
                 style={{
-                  position: "absolute",
-                  inset: 0,
-                  backfaceVisibility: "hidden",
-                  WebkitBackfaceVisibility: "hidden",
-                  background: "#ffffff",
-                  borderRadius: "8px",
-                  padding: "14px 14px 22px",
-                  boxShadow: "0 20px 50px rgba(0, 0, 0, 0.35)",
-                  display: "flex",
-                  flexDirection: "column",
-                  boxSizing: "border-box",
+                  position: "relative",
+                  width: "100%",
+                  height: "100%",
+                  transition: "transform 0.65s cubic-bezier(0.22, 1, 0.36, 1)",
+                  transformStyle: "preserve-3d",
+                  transform: isFlipped ? "rotateY(180deg)" : "rotateY(0deg)",
                 }}
               >
-                <div style={{ flex: 1, borderRadius: "4px", overflow: "hidden", background: "#fce7f3" }}>
-                  <img
-                    key={modalPhoto.filename}
-                    className="polaroid-develop"
-                    src={`${API}/api/love/media/${encodeURIComponent(modalPhoto.filename)}`}
-                    alt={modalPhoto.caption}
-                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                  />
-                </div>
-                <div style={{ marginTop: "14px", textAlign: "left" }}>
-                  <div style={{ fontSize: "15px", fontWeight: 700, color: "#4c0519" }}>
-                    {modalPhoto.caption}
-                  </div>
-                  <div
-                    style={{
-                      marginTop: "4px",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      fontSize: "12px",
-                      color: "#9f1239",
-                      opacity: 0.75,
-                    }}
-                  >
-                    <span>{modalPhoto.date} · {active.city}</span>
-                    <span>点击翻转看背面 ↻</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* 背面：独白 + 小彩蛋 3：城市邮戳 */}
-              <div
-                style={{
-                  position: "absolute",
-                  inset: 0,
-                  backfaceVisibility: "hidden",
-                  WebkitBackfaceVisibility: "hidden",
-                  transform: "rotateY(180deg)",
-                  background: "#fffafb",
-                  border: "1px solid #fecdd3",
-                  borderRadius: "8px",
-                  padding: "24px 22px",
-                  boxShadow: "0 20px 50px rgba(0, 0, 0, 0.35)",
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "space-between",
-                  boxSizing: "border-box",
-                  textAlign: "left",
-                  overflow: "hidden",
-                }}
-              >
-                {/* 右上角圆形城市邮戳 */}
+                {/* 正面：显影拍立得 */}
                 <div
                   style={{
                     position: "absolute",
-                    top: "16px",
-                    right: "16px",
-                    width: "74px",
-                    height: "74px",
-                    borderRadius: "50%",
-                    border: "2px dashed rgba(225, 29, 72, 0.45)",
+                    inset: 0,
+                    backfaceVisibility: "hidden",
+                    WebkitBackfaceVisibility: "hidden",
+                    background: "#ffffff",
+                    borderRadius: "8px",
+                    padding: "14px 14px 22px",
+                    boxShadow: "0 20px 50px rgba(0, 0, 0, 0.35)",
                     display: "flex",
                     flexDirection: "column",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    transform: "rotate(-14deg)",
-                    color: "rgba(225, 29, 72, 0.65)",
-                    fontSize: "10px",
-                    fontWeight: 700,
-                    letterSpacing: "0.06em",
-                    pointerEvents: "none",
+                    boxSizing: "border-box",
                   }}
                 >
-                  <span>★</span>
-                  <span>{active.city_en || active.city}</span>
-                  <span style={{ fontSize: "9px", fontWeight: 500 }}>{modalPhoto.date}</span>
+                  <div style={{ flex: 1, borderRadius: "4px", overflow: "hidden", background: "#fce7f3" }}>
+                    <img
+                      key={modalPhoto.filename}
+                      className="polaroid-develop"
+                      src={`${API}/api/love/media/${encodeURIComponent(modalPhoto.filename)}`}
+                      alt={modalPhoto.caption}
+                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                    />
+                  </div>
+                  <div style={{ marginTop: "14px", textAlign: "left" }}>
+                    <div style={{ fontSize: "15px", fontWeight: 700, color: "#4c0519" }}>
+                      {modalPhoto.caption}
+                    </div>
+                    <div
+                      style={{
+                        marginTop: "4px",
+                        fontSize: "12px",
+                        color: "#9f1239",
+                        opacity: 0.75,
+                      }}
+                    >
+                      {modalPhoto.date} · {active.city}
+                    </div>
+                  </div>
                 </div>
 
-                <div style={{ paddingRight: "64px" }}>
-                  <p style={{ margin: 0, fontSize: "12px", color: "#e11d48", fontWeight: 700 }}>
-                    {active.city} · {active.place}
+                {/* 背面：独白 + 小彩蛋 3：城市邮戳 */}
+                <div
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    backfaceVisibility: "hidden",
+                    WebkitBackfaceVisibility: "hidden",
+                    transform: "rotateY(180deg)",
+                    background: "#fffafb",
+                    border: "1px solid #fecdd3",
+                    borderRadius: "8px",
+                    padding: "24px 22px",
+                    boxShadow: "0 20px 50px rgba(0, 0, 0, 0.35)",
+                    display: "flex",
+                    flexDirection: "column",
+                    boxSizing: "border-box",
+                    textAlign: "left",
+                    overflow: "hidden",
+                  }}
+                >
+                  {/* 右上角圆形城市邮戳 */}
+                  <div
+                    style={{
+                      position: "absolute",
+                      top: "16px",
+                      right: "16px",
+                      width: "74px",
+                      height: "74px",
+                      borderRadius: "50%",
+                      border: "2px dashed rgba(225, 29, 72, 0.45)",
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      transform: "rotate(-14deg)",
+                      color: "rgba(225, 29, 72, 0.65)",
+                      fontSize: "10px",
+                      fontWeight: 700,
+                      letterSpacing: "0.06em",
+                      pointerEvents: "none",
+                    }}
+                  >
+                    <span>★</span>
+                    <span>{active.city_en || active.city}</span>
+                    <span style={{ fontSize: "9px", fontWeight: 500 }}>{modalPhoto.date}</span>
+                  </div>
+
+                  <div style={{ paddingRight: "64px" }}>
+                    <p style={{ margin: 0, fontSize: "12px", color: "#e11d48", fontWeight: 700 }}>
+                      {active.city} · {active.place}
+                    </p>
+                    <h4 style={{ margin: "6px 0 0", fontSize: "16px", color: "#4c0519" }}>
+                      {modalPhoto.caption}
+                    </h4>
+                  </div>
+
+                  <p style={{ lineHeight: 1.9, fontSize: "15px", color: "#4c0519", margin: "auto 0" }}>
+                    {modalPhoto.note}
                   </p>
-                  <h4 style={{ margin: "6px 0 0", fontSize: "16px", color: "#4c0519" }}>
-                    {modalPhoto.caption}
-                  </h4>
                 </div>
-
-                <p style={{ lineHeight: 1.9, fontSize: "15px", color: "#4c0519", margin: "16px 0" }}>
-                  {modalPhoto.note}
-                </p>
-
-                <span style={{ fontSize: "12px", color: "#9f1239", opacity: 0.7, textAlign: "right" }}>
-                  再次点击翻回正面 ↺
-                </span>
               </div>
             </div>
           </div>
