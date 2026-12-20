@@ -15,6 +15,7 @@ export default function LoveMap({ footprints = [] }) {
   const mapContainerRef = useRef(null);
   const mapRef = useRef(null);
   const markersRef = useRef([]);
+  const isFirstRenderRef = useRef(true);
 
   const active = footprints[activeIndex];
   const photos = active?.photos || [];
@@ -25,6 +26,7 @@ export default function LoveMap({ footprints = [] }) {
     setIsTouring(false);
     const map = mapRef.current;
     if (!map || footprints.length === 0) return;
+    map.stop();
     if (footprints.length === 1) {
       map.flyTo([footprints[0].lat, footprints[0].lng], 10, { duration: 0.9 });
     } else {
@@ -95,14 +97,20 @@ export default function LoveMap({ footprints = [] }) {
     mapRef.current = map;
 
     return () => {
+      map.stop();
       map.remove();
       mapRef.current = null;
       markersRef.current = [];
+      isFirstRenderRef.current = true;
     };
   }, [footprints]);
 
-  // 选中地点变化时：更新图钉高亮并飞过去
+  // 选中地点变化时：更新图钉高亮并飞过去（跳过首次挂载，避免与 fitBounds 冲突）
   useEffect(() => {
+    if (isFirstRenderRef.current) {
+      isFirstRenderRef.current = false;
+      return;
+    }
     const map = mapRef.current;
     if (!map || !active) return;
 
@@ -110,6 +118,7 @@ export default function LoveMap({ footprints = [] }) {
       marker.setIcon(createPinIcon(idx === activeIndex, footprints[idx].city));
     });
 
+    map.stop();
     map.flyTo([active.lat, active.lng], 10, { duration: 1.1 });
   }, [activeIndex, footprints, active]);
 

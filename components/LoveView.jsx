@@ -5,6 +5,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { animate, stagger } from "animejs";
 import "../css/love.css";
+import FloatingHearts from "./FloatingHearts.jsx";
 
 const LoveMap = dynamic(() => import("./LoveMap.jsx"), { ssr: false });
 
@@ -168,6 +169,7 @@ export default function LoveView() {
 
   return (
     <main ref={mainRef} className="love-page">
+        <FloatingHearts />
       {/* 右上角悬浮 BGM 胶囊 */}
       {bgmUrl && (
         <>
@@ -323,6 +325,19 @@ export default function LoveView() {
             </div>
             <span className="love-ticket-no">{data.letter?.ticket_no}</span>
           </div>
+        </div>
+        <div className="love-end-actions" data-anim style={{ opacity: 0 }}>
+          <button
+            type="button"
+            className="love-end-btn"
+            onClick={() => scrollToSlide(0)}
+          >
+            ↻ 重温一遍
+          </button>
+          <span className="love-end-sep">·</span>
+          <Link href="/text-lab" className="love-end-btn">
+            收好回忆，返回实验室
+          </Link>
         </div>
       </section>
     </main>

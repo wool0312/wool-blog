@@ -1,7 +1,14 @@
+html, body { margin: 0; padding: 0; }
+
 /* ===== 全局容器与氛围背景 ===== */
 .love-page {
-  position: relative;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  width: 100vw;
   height: 100dvh;
+  overflow-y: auto;
+  overflow-x: hidden;
   overflow-y: auto;
   scroll-snap-type: y mandatory;
   scroll-behavior: smooth;
@@ -31,7 +38,10 @@
 
 /* ===== 居中状态页（加载 / 锁定 / 异常） ===== */
 .love-center {
-  min-height: 100dvh;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -128,6 +138,7 @@
   padding: 48px 24px calc(36px + env(safe-area-inset-bottom));
   box-sizing: border-box;
   position: relative;
+  z-index: 2;
 }
 
 .love-kicker {
@@ -406,4 +417,49 @@
   border-radius: 8px;
   border: 1px solid rgba(225, 29, 72, 0.25);
   background: rgba(255, 255, 255, 0.7);
+}
+
+/* ===== 尾页极简收尾操作栏 ===== */
+.love-end-actions {
+  margin-top: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.love-end-btn {
+  background: none;
+  border: none;
+  padding: 6px 4px;
+  color: #9f1239;
+  opacity: 0.52;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-decoration: none;
+  cursor: pointer;
+  transition: opacity 0.2s ease;
+}
+
+.love-end-btn:hover,
+.love-end-btn:active {
+  opacity: 0.9;
+}
+
+.love-end-sep {
+  color: #9f1239;
+  opacity: 0.3;
+  font-size: 12px;
+  user-select: none;
+}
+
+@media (max-width: 640px) {
+  .love-slide {
+    padding: 44px 12px calc(32px + env(safe-area-inset-bottom));
+  }
+
+  .love-stats-grid,
+  .love-quiz-box,
+  .love-letter-wrap {
+    max-width: 100%;
+  }
 }
