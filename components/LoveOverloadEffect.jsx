@@ -8,7 +8,7 @@ import { animate } from "animejs";
 // ==========================================
 // 🎛️ 速度调节区（改这里就能试不同节奏）
 // ==========================================
-const SPEED_SCALE = 1.4; // 总倍率：1.0=原速，1.4=偏慢，1.8=慢放
+const SPEED_SCALE = 1.8; // 总倍率：1.0=原速，1.4=偏慢，1.8=慢放
 
 const TIMING = {
   scrollWaitMs: 260,  // 手机端滚到结果卡片的缓冲时间
@@ -448,7 +448,7 @@ export default function LoveOverloadEffect({
                 fontFamily: '"Noto Serif SC", "Songti SC", Georgia, serif',
               }}
             >
-              情感分析器被你弄坏啦
+              情感分析器已崩溃
             </h3>
             <p
               style={{

@@ -6,10 +6,85 @@ import "leaflet/dist/leaflet.css";
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL || "";
 
+// ==========================================
+// ✈️ 飞行与运镜节奏配置（直接改这里微调手感）
+// ==========================================
+const FLIGHT_CONFIG = {
+  frameMs: 650,        // 第 1 步：镜头框住整条航线的时长（毫秒）
+  flyMs: 2600,         // 第 2 步：纸飞机慢飞时长（想更慢就改大，如 3200）
+  landZoomMs: 850,     // 第 3 步：抵达后镜头温柔推进的时长
+  tourIntervalMs: 6500 // 「重温这一年」每站总间隔（需大于前三项之和）
+};
+
+// 判断是否为大本营（天津或标记了 is_home: true）
+function isHomeCity(item) {
+  return Boolean(item?.is_home || item?.city === "天津");
+}
+
+// 计算二次贝塞尔控制点（自动向屏幕上方优雅拱起）
+function getBezierControl(from, to) {
+  const [lat1, lng1] = from;
+  const [lat2, lng2] = to;
+  const dLat = lat2 - lat1;
+  const dLng = lng2 - lng1;
+  const dist = Math.hypot(dLat, dLng);
+  if (dist < 0.0001) return [(lat1 + lat2) / 2, (lng1 + lng2) / 2];
+
+  const perpLat = Math.abs(dLng);
+  const perpLng = dLng >= 0 ? -dLat : dLat;
+  const len = Math.hypot(perpLat, perpLng) || 1;
+  const curveHeight = Math.min(dist * 0.22, 6);
+
+  return [
+    (lat1 + lat2) / 2 + (perpLat / len) * curveHeight,
+    (lng1 + lng2) / 2 + (perpLng / len) * curveHeight,
+  ];
+}
+
+// 采样整条贝塞尔弧线（用于静态航线 & 计算完整可见边界）
+function buildBezierArc(from, to, steps = 44) {
+  const [lat1, lng1] = from;
+  const [lat2, lng2] = to;
+  const [ctrlLat, ctrlLng] = getBezierControl(from, to);
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    pts.push([
+      u * u * lat1 + 2 * u * t * ctrlLat + t * t * lat2,
+      u * u * lng1 + 2 * u * t * ctrlLng + t * t * lng2,
+    ]);
+  }
+  return pts;
+}
+
+// 计算某时刻 t (0~1) 的坐标与纸飞机机头朝向角度
+function evalBezierAt(from, to, t) {
+  const [lat1, lng1] = from;
+  const [lat2, lng2] = to;
+  const [ctrlLat, ctrlLng] = getBezierControl(from, to);
+  const u = 1 - t;
+
+  const lat = u * u * lat1 + 2 * u * t * ctrlLat + t * t * lat2;
+  const lng = u * u * lng1 + 2 * u * t * ctrlLng + t * t * lng2;
+
+  const tLat = 2 * u * (ctrlLat - lat1) + 2 * t * (lat2 - ctrlLat);
+  const tLng = 2 * u * (ctrlLng - lng1) + 2 * t * (lng2 - ctrlLng);
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  const angle = (Math.atan2(-tLat, tLng * cosLat) * 180) / Math.PI;
+
+  return { lat, lng, angle };
+}
+
+function easeInOutSine(t) {
+  return -(Math.cos(Math.PI * t) - 1) / 2;
+}
+
 export default function LoveMap({ footprints = [] }) {
   const [activeIndex, setActiveIndex] = useState(0);
+  const [focusTick, setFocusTick] = useState(0);
   const [isTouring, setIsTouring] = useState(false);
-  const [modalPhotoIdx, setModalPhotoIdx] = useState(null); // null 表示未打开拍立得弹窗
+  const [modalPhotoIdx, setModalPhotoIdx] = useState(null);
   const [isFlipped, setIsFlipped] = useState(false);
   const [showFlipHint, setShowFlipHint] = useState(true);
 
@@ -17,22 +92,60 @@ export default function LoveMap({ footprints = [] }) {
   const mapRef = useRef(null);
   const markersRef = useRef([]);
   const isFirstRenderRef = useRef(true);
+  const prevIndexRef = useRef(0);
+
+  // 运镜与纸飞机动画清理句柄
+  const planeRafRef = useRef(null);
+  const planeMarkerRef = useRef(null);
+  const trailLineRef = useRef(null);
+  const takeoffTimerRef = useRef(null);
+  const trailFadeTimerRef = useRef(null);
 
   const active = footprints[activeIndex];
   const photos = active?.photos || [];
   const modalPhoto = modalPhotoIdx !== null ? photos[modalPhotoIdx] : null;
 
+  function clearFlightAnimation() {
+    if (takeoffTimerRef.current) {
+      clearTimeout(takeoffTimerRef.current);
+      takeoffTimerRef.current = null;
+    }
+    if (planeRafRef.current) {
+      cancelAnimationFrame(planeRafRef.current);
+      planeRafRef.current = null;
+    }
+    if (trailFadeTimerRef.current) {
+      clearTimeout(trailFadeTimerRef.current);
+      trailFadeTimerRef.current = null;
+    }
+    if (planeMarkerRef.current) {
+      planeMarkerRef.current.remove();
+      planeMarkerRef.current = null;
+    }
+    if (trailLineRef.current) {
+      trailLineRef.current.remove();
+      trailLineRef.current = null;
+    }
+  }
+
   // 一键全景
   function fitAll() {
     setIsTouring(false);
+    clearFlightAnimation();
     const map = mapRef.current;
     if (!map || footprints.length === 0) return;
     map.stop();
     if (footprints.length === 1) {
-      map.flyTo([footprints[0].lat, footprints[0].lng], 10, { duration: 0.9 });
+      map.flyTo([footprints[0].lat, footprints[0].lng], 9, { duration: 1.0 });
     } else {
+      const bottomPad = Math.min(185, Math.round(map.getSize().y * 0.4));
       const bounds = L.latLngBounds(footprints.map((f) => [f.lat, f.lng]));
-      map.flyToBounds(bounds, { padding: [70, 70], maxZoom: 10, duration: 1.0 });
+      map.flyToBounds(bounds, {
+        paddingTopLeft: [44, 68],
+        paddingBottomRight: [44, bottomPad],
+        maxZoom: 7,
+        duration: 1.0,
+      });
     }
   }
 
@@ -40,6 +153,7 @@ export default function LoveMap({ footprints = [] }) {
   function selectCity(idx) {
     setIsTouring(false);
     setActiveIndex(idx);
+    setFocusTick((t) => t + 1);
   }
 
   // 打开某张照片的拍立得弹窗
@@ -57,33 +171,50 @@ export default function LoveMap({ footprints = [] }) {
     const map = L.map(mapContainerRef.current, {
       center: [first.lat, first.lng],
       zoom: 5,
+      zoomSnap: 0.25, // 支持细腻的小数缩放层级，运镜更柔和
       zoomControl: false,
       attributionControl: false,
+      zoomAnimation: true,
+      fadeAnimation: true,
+      markerZoomAnimation: true,
     });
+
+    const tileOpts = {
+      maxZoom: 16,
+      keepBuffer: 8,
+      updateWhenZooming: false,
+      updateWhenIdle: false,
+    };
 
     L.tileLayer(
       "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-      { maxZoom: 16 }
+      tileOpts
     ).addTo(map);
 
     L.tileLayer(
       "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-      { maxZoom: 16 }
+      tileOpts
     ).addTo(map);
 
+    // 静态航线：二次贝塞尔虚线弧线
     if (footprints.length > 1) {
-      const latlngs = footprints.map((f) => [f.lat, f.lng]);
-      L.polyline(latlngs, {
-        color: "#e11d48",
-        weight: 2.5,
-        dashArray: "6, 8",
-        opacity: 0.75,
-      }).addTo(map);
+      for (let i = 0; i < footprints.length - 1; i++) {
+        const arcPoints = buildBezierArc(
+          [footprints[i].lat, footprints[i].lng],
+          [footprints[i + 1].lat, footprints[i + 1].lng]
+        );
+        L.polyline(arcPoints, {
+          color: "#e11d48",
+          weight: 2,
+          dashArray: "5, 8",
+          opacity: 0.38,
+        }).addTo(map);
+      }
     }
 
     markersRef.current = footprints.map((item, idx) => {
       const marker = L.marker([item.lat, item.lng], {
-        icon: createPinIcon(idx === 0, item.city),
+        icon: createPinIcon(idx === 0, item.city, isHomeCity(item)),
       }).addTo(map);
 
       marker.on("click", () => selectCity(idx));
@@ -91,44 +222,155 @@ export default function LoveMap({ footprints = [] }) {
     });
 
     if (footprints.length > 1) {
+      const bottomPad = Math.min(185, Math.round(map.getSize().y * 0.4));
       const bounds = L.latLngBounds(footprints.map((f) => [f.lat, f.lng]));
-      map.fitBounds(bounds, { padding: [70, 70], maxZoom: 10 });
+      map.fitBounds(bounds, {
+        paddingTopLeft: [44, 68],
+        paddingBottomRight: [44, bottomPad],
+        maxZoom: 7,
+      });
     }
 
     mapRef.current = map;
 
     return () => {
+      clearFlightAnimation();
       map.stop();
       map.remove();
       mapRef.current = null;
       markersRef.current = [];
       isFirstRenderRef.current = true;
+      prevIndexRef.current = 0;
     };
   }, [footprints]);
 
-  // 选中地点变化时：更新图钉高亮并飞过去（跳过首次挂载，避免与 fitBounds 冲突）
+  // 选中地点变化时：三段式电影运镜（框选整条弧线 -> 纸飞机慢飞 -> 抵达轻推）
   useEffect(() => {
     if (isFirstRenderRef.current) {
       isFirstRenderRef.current = false;
+      prevIndexRef.current = activeIndex;
       return;
     }
+
     const map = mapRef.current;
     if (!map || !active) return;
 
+    const prevIdx = prevIndexRef.current;
+    const prev = footprints[prevIdx];
+    prevIndexRef.current = activeIndex;
+
+    // 更新图钉高亮状态
     markersRef.current.forEach((marker, idx) => {
-      marker.setIcon(createPinIcon(idx === activeIndex, footprints[idx].city));
+      const item = footprints[idx];
+      marker.setIcon(createPinIcon(idx === activeIndex, item.city, isHomeCity(item)));
     });
 
+    clearFlightAnimation();
     map.stop();
-    map.flyTo([active.lat, active.lng], 10, { duration: 1.1 });
-  }, [activeIndex, footprints, active]);
 
-  // 小彩蛋 2：自动漫游模式（每 4 秒飞往下一座城市）
+    // 如果点的是当前所在城市，仅温柔居中
+    if (!prev || prevIdx === activeIndex) {
+      map.flyTo([active.lat, active.lng], Math.max(map.getZoom(), 8), {
+        duration: 0.9,
+        easeLinearity: 0.35,
+      });
+      return;
+    }
+
+    const from = [prev.lat, prev.lng];
+    const to = [active.lat, active.lng];
+    const arcPoints = buildBezierArc(from, to, 40);
+    const arcBounds = L.latLngBounds(arcPoints);
+    const bottomPad = Math.min(190, Math.round(map.getSize().y * 0.42));
+
+    // 第 1 步：把整条贝塞尔弧线稳稳框进底部卡片上方的安全区
+    map.flyToBounds(arcBounds, {
+      paddingTopLeft: [44, 72],
+      paddingBottomRight: [44, bottomPad],
+      maxZoom: 8.5,
+      duration: FLIGHT_CONFIG.frameMs / 1000,
+    });
+
+    // 先把纸飞机停在起点待命，让视觉焦点第一时间锁住它
+    const startState = evalBezierAt(from, to, 0);
+    const trailLine = L.polyline([from], {
+      color: "#f43f5e",
+      weight: 3,
+      opacity: 0.88,
+      lineCap: "round",
+    }).addTo(map);
+    trailLineRef.current = trailLine;
+
+    const planeMarker = L.marker([startState.lat, startState.lng], {
+      icon: createPlaneIcon(startState.angle),
+      interactive: false,
+      zIndexOffset: 900,
+    }).addTo(map);
+    planeMarkerRef.current = planeMarker;
+
+    // 第 2 步：镜头稳住后，纸飞机慢速起飞（全程无缩放干扰，60fps 丝滑可见）
+    takeoffTimerRef.current = setTimeout(() => {
+      takeoffTimerRef.current = null;
+      if (!mapRef.current) return;
+
+      const duration = FLIGHT_CONFIG.flyMs;
+      const startTime = performance.now();
+      const trailPts = [from];
+
+      function step(now) {
+        if (!mapRef.current) return;
+        const rawT = Math.min((now - startTime) / duration, 1);
+        const easedT = easeInOutSine(rawT);
+        const { lat, lng, angle } = evalBezierAt(from, to, easedT);
+
+        planeMarker.setLatLng([lat, lng]);
+
+        const inner = planeMarker.getElement()?.querySelector(".love-plane-inner");
+        if (inner) {
+          // 飞行中段微微放大 14%，营造升空巡航的立体感
+          const altitudeScale = 1 + Math.sin(Math.PI * easedT) * 0.14;
+          inner.style.transform = `translate(-50%, -50%) rotate(${angle}deg) scale(${altitudeScale})`;
+        }
+
+        trailPts.push([lat, lng]);
+        trailLine.setLatLngs(trailPts);
+
+        if (rawT < 1) {
+          planeRafRef.current = requestAnimationFrame(step);
+        } else {
+          planeRafRef.current = null;
+
+          // 第 3 步：抵达后纸飞机柔和消散，同时镜头轻轻向前推进 1.5 级
+          if (inner) {
+            inner.style.transition = "opacity 0.6s ease, transform 0.6s ease";
+            inner.style.opacity = "0";
+            inner.style.transform = `translate(-50%, -50%) rotate(${angle}deg) scale(0.75)`;
+          }
+          trailLine.setStyle({ opacity: 0.25 });
+
+          const currentZoom = mapRef.current.getZoom();
+          const landZoom = Math.min(Math.max(currentZoom + 1.5, 6.5), 9.5);
+          mapRef.current.flyTo([active.lat, active.lng], landZoom, {
+            duration: FLIGHT_CONFIG.landZoomMs / 1000,
+            easeLinearity: 0.35,
+          });
+
+          trailFadeTimerRef.current = setTimeout(() => {
+            clearFlightAnimation();
+          }, 700);
+        }
+      }
+
+      planeRafRef.current = requestAnimationFrame(step);
+    }, FLIGHT_CONFIG.frameMs);
+  }, [activeIndex, focusTick, footprints, active]);
+
+  // 自动漫游模式
   useEffect(() => {
     if (!isTouring || footprints.length <= 1) return;
     const timer = setInterval(() => {
       setActiveIndex((prev) => (prev + 1) % footprints.length);
-    }, 4000);
+    }, FLIGHT_CONFIG.tourIntervalMs);
     return () => clearInterval(timer);
   }, [isTouring, footprints.length]);
 
@@ -137,10 +379,12 @@ export default function LoveMap({ footprints = [] }) {
   return (
     <div style={{ width: "100%", maxWidth: "820px", display: "flex", flexDirection: "column", gap: "12px" }}>
       <style>{`
-        .love-map-box .leaflet-tile-pane {
-          filter: sepia(14%) hue-rotate(315deg) saturate(115%) brightness(102%);
+        .love-map-box .leaflet-container {
+          background: #f6ecee !important;
         }
-        /* 小彩蛋 1：拍立得显影动效 */
+        .love-map-box .leaflet-tile-pane {
+          opacity: 0.9;
+        }
         @keyframes polaroidDevelop {
           0% {
             filter: brightness(1.7) contrast(0.55) saturate(0.15) blur(7px);
@@ -154,7 +398,6 @@ export default function LoveMap({ footprints = [] }) {
         .polaroid-develop {
           animation: polaroidDevelop 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
-        /* 显影收尾时的微晃暗示动效 */
         @keyframes polaroidFlipHint {
           0%, 100% {
             transform: rotateY(0deg);
@@ -226,12 +469,12 @@ export default function LoveMap({ footprints = [] }) {
               onClick={() => selectCity(idx)}
               style={pillStyle(idx === activeIndex && !isTouring)}
             >
-              ♥ {item.city}
+              {isHomeCity(item) ? "🏠" : "♥"} {item.city}
             </button>
           ))}
         </div>
 
-        {/* 底部：悬浮毛玻璃卡片（地点简介 + 一排迷你拍立得缩略图） */}
+        {/* 底部：悬浮毛玻璃卡片 */}
         <div
           style={{
             position: "absolute",
@@ -261,7 +504,6 @@ export default function LoveMap({ footprints = [] }) {
             {active.summary}
           </p>
 
-          {/* 迷你拍立得缩略图条 */}
           {photos.length > 0 && (
             <div style={{ display: "flex", gap: "10px", overflowX: "auto", paddingBottom: "2px" }}>
               {photos.map((p, pIdx) => (
@@ -298,7 +540,7 @@ export default function LoveMap({ footprints = [] }) {
         </div>
       </div>
 
-      {/* 全屏拍立得放大弹窗（带显影动效 + 微晃暗示 + 3D 翻转 + 城市邮戳） */}
+      {/* 全屏拍立得放大弹窗 */}
       {modalPhoto && (
         <div
           onClick={() => setModalPhotoIdx(null)}
@@ -328,7 +570,6 @@ export default function LoveMap({ footprints = [] }) {
               cursor: "pointer",
             }}
           >
-            {/* 微晃暗示层：独立于翻转层，互不冲突 */}
             <div
               key={modalPhoto.filename}
               className={showFlipHint ? "polaroid-flip-hint" : ""}
@@ -338,7 +579,6 @@ export default function LoveMap({ footprints = [] }) {
                 transformStyle: "preserve-3d",
               }}
             >
-              {/* 3D 翻转层 */}
               <div
                 style={{
                   position: "relative",
@@ -391,7 +631,7 @@ export default function LoveMap({ footprints = [] }) {
                   </div>
                 </div>
 
-                {/* 背面：独白 + 小彩蛋 3：城市邮戳 */}
+                {/* 背面：独白 + 圆形城市邮戳 */}
                 <div
                   style={{
                     position: "absolute",
@@ -406,12 +646,12 @@ export default function LoveMap({ footprints = [] }) {
                     boxShadow: "0 20px 50px rgba(0, 0, 0, 0.35)",
                     display: "flex",
                     flexDirection: "column",
+                    justifyContent: "space-between",
                     boxSizing: "border-box",
                     textAlign: "left",
                     overflow: "hidden",
                   }}
                 >
-                  {/* 右上角圆形城市邮戳 */}
                   <div
                     style={{
                       position: "absolute",
@@ -455,7 +695,6 @@ export default function LoveMap({ footprints = [] }) {
             </div>
           </div>
 
-          {/* 底部切换上一张 / 下一张 / 关闭 */}
           <div
             onClick={(e) => e.stopPropagation()}
             style={{ marginTop: "18px", display: "flex", gap: "12px", alignItems: "center" }}
@@ -522,7 +761,15 @@ const modalBtnStyle = {
   backdropFilter: "blur(6px)",
 };
 
-function createPinIcon(isActive, label) {
+function createPinIcon(isActive, label, isHome = false) {
+  const icon = isHome ? "🏠" : "♥";
+  const bg = isActive ? "#e11d48" : isHome ? "#fffbeb" : "#ffffff";
+  const color = isActive ? "#ffffff" : isHome ? "#92400e" : "#9f1239";
+  const borderColor = isHome ? "#f59e0b" : "#e11d48";
+  const shadow = isHome
+    ? "0 4px 12px rgba(245, 158, 11, 0.32)"
+    : "0 4px 12px rgba(225, 29, 72, 0.3)";
+
   return L.divIcon({
     className: "",
     html: `
@@ -530,14 +777,38 @@ function createPinIcon(isActive, label) {
         width:max-content;
         display:flex;align-items:center;gap:4px;
         padding:5px 11px;border-radius:999px;
-        background:${isActive ? "#e11d48" : "#ffffff"};
-        color:${isActive ? "#ffffff" : "#9f1239"};
-        border:2px solid #e11d48;
+        background:${bg};
+        color:${color};
+        border:2px solid ${borderColor};
         font-size:12px;font-weight:700;white-space:nowrap;
-        box-shadow:0 4px 12px rgba(225,29,72,0.3);
+        box-shadow:${shadow};
         transform:translate(-50%,-50%);
       ">
-        ♥ ${label}
+        ${icon} ${label}
+      </div>
+    `,
+    iconSize: [0, 0],
+  });
+}
+
+function createPlaneIcon(angleDeg = 0) {
+  return L.divIcon({
+    className: "",
+    html: `
+      <div
+        class="love-plane-inner"
+        style="
+          width:30px;height:30px;
+          display:flex;align-items:center;justify-content:center;
+          transform:translate(-50%,-50%) rotate(${angleDeg}deg);
+          filter:drop-shadow(0 5px 8px rgba(225,29,72,0.38));
+          will-change:transform,opacity;
+        "
+      >
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
+          <path d="M22 12L3 4L6.8 12L3 20L22 12Z" fill="#ffffff" stroke="#e11d48" stroke-width="1.6" stroke-linejoin="round" />
+          <path d="M6.8 12H22" stroke="#fda4af" stroke-width="1.2" stroke-linecap="round" />
+        </svg>
       </div>
     `,
     iconSize: [0, 0],
