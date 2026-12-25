@@ -6,6 +6,7 @@ import dynamic from "next/dynamic";
 import { animate, stagger } from "animejs";
 import "../css/love.css";
 import FloatingHearts from "./FloatingHearts.jsx";
+import LoveLetterSection from "./LoveLetterSection.jsx";
 
 const LoveMap = dynamic(() => import("./LoveMap.jsx"), { ssr: false });
 
@@ -159,7 +160,7 @@ export default function LoveView() {
   }
 
   const bgmUrl = data.bgm?.filename
-    ? `${API}/api/love/media/${encodeURIComponent(data.bgm.filename)}`
+    ? `${API}/api/love/media/${data.bgm.filename.split("/").map(encodeURIComponent).join("/")}`
     : "";
 
   const hasFootprints = Boolean(data.footprints?.length);
@@ -227,9 +228,6 @@ export default function LoveView() {
         <h2 className="love-heading love-serif" data-anim style={{ opacity: 0 }}>
           这一年的足迹
         </h2>
-        <p className="love-sub" data-anim style={{ opacity: 0 }}>
-          把平凡日子里的每一次心动，都折算成数字
-        </p>
         <div className="love-stats-grid">
           {(data.stats || []).map((item, idx) => (
             <div key={idx} className="love-stat-card" data-anim style={{ opacity: 0 }}>
@@ -301,31 +299,21 @@ export default function LoveView() {
         );
       })}
 
-      {/* 第 5 屏：信纸情书 + 真实缺口电子票根 */}
+      {/* 第 5 屏：火漆印拆信 + 可核销电子票根 */}
       <section className="love-slide" data-slide="letter" data-slide-index={slideCursor++}>
         <p className="love-kicker" data-anim style={{ opacity: 0 }}>A LETTER FOR YOU</p>
-        <div className="love-letter-wrap">
-          <div className="love-letter-paper">
-            <p className="love-letter-greeting love-serif" data-anim style={{ opacity: 0 }}>
-              {data.letter?.greeting}
-            </p>
-            {(data.letter?.paragraphs || []).map((p, idx) => (
-              <p key={idx} className="love-letter-p love-serif" data-anim style={{ opacity: 0 }}>
-                {p}
-              </p>
-            ))}
-            <p className="love-letter-sign love-serif" data-anim style={{ opacity: 0 }}>
-              —— {data.letter?.signature}
-            </p>
-          </div>
-          <div className="love-ticket-stub" data-anim style={{ opacity: 0 }}>
-            <div>
-              <div className="love-ticket-title">一周年纪念电子票根</div>
-              <div className="love-ticket-sub">ADMIT TWO · SINCE {data.start_date}</div>
-            </div>
-            <span className="love-ticket-no">{data.letter?.ticket_no}</span>
-          </div>
+
+        <div
+          data-anim
+          style={{ opacity: 0, width: "100%", display: "flex", justifyContent: "center" }}
+        >
+          <LoveLetterSection
+            letter={data.letter}
+            startDate={data.start_date}
+            title={data.title}
+          />
         </div>
+
         <div className="love-end-actions" data-anim style={{ opacity: 0 }}>
           <button
             type="button"

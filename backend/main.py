@@ -76,7 +76,9 @@ def score_label(score: float) -> str:
     else:
         return "中性"
 
-LOVE_CONTENT_PATH = Path(__file__).resolve().parent / "data" / "love_content.json"
+LOVE_DATA_DIR = (Path(__file__).resolve().parent / "data" / "love").resolve()
+LOVE_META_PATH = LOVE_DATA_DIR / "meta.json"
+LOVE_FOOTPRINTS_DIR = LOVE_DATA_DIR / "footprints"
 LOVE_COOKIE_NAME = "love_token"
 
 def _get_love_secret(key: str) -> str:
@@ -131,25 +133,49 @@ def history(request: Request, response: Response, limit: int = Query(default=10,
     sid = get_session_id(request, response)
     return list_analyses(sid, limit)    # 只回这个会话自己的
 
+def _load_love_content() -> dict:
+    meta = json.loads(LOVE_META_PATH.read_text(encoding="utf-8"))
+    footprints = []
+    if LOVE_FOOTPRINTS_DIR.is_dir():
+        for stop_dir in sorted(LOVE_FOOTPRINTS_DIR.iterdir(), key=lambda p: p.name):
+            if not stop_dir.is_dir() or stop_dir.name.startswith((".", "_")):
+                continue
+            stop_meta_path = stop_dir / "meta.json"
+            if not stop_meta_path.is_file():
+                continue
+            stop = json.loads(stop_meta_path.read_text(encoding="utf-8"))
+            photos = []
+            for photo in stop.get("photos", []):
+                item = dict(photo)
+                fname = item.get("filename", "")
+                if fname and "/" not in fname:
+                    item["filename"] = f"footprints/{stop_dir.name}/{fname}"
+                photos.append(item)
+            stop["photos"] = photos
+            footprints.append(stop)
+    meta["footprints"] = footprints
+    return meta
+
 @app.get("/api/love/content")
 def love_content(request: Request):
     if not _is_love_unlocked(request):
         raise HTTPException(status_code=401, detail="请先在文字实验室输入专属暗号")
-    if not LOVE_CONTENT_PATH.exists():
+    if not LOVE_META_PATH.exists():
         raise HTTPException(status_code=404, detail="纪念页内容尚未配置")
-    return json.loads(LOVE_CONTENT_PATH.read_text(encoding="utf-8"))
+    return _load_love_content()
 
-LOVE_MEDIA_DIR = (Path(__file__).resolve().parent / "data" / "love_media").resolve()
-
-@app.get("/api/love/media/{filename}")
-def love_media(filename: str, request: Request):
+@app.get("/api/love/media/{filepath:path}")
+def love_media(filepath: str, request: Request):
     if not _is_love_unlocked(request):
         raise HTTPException(status_code=401, detail="请先在文字实验室输入专属暗号")
 
-    # 只取纯文件名并校验最终路径仍在 love_media 目录内，防止路径穿越
-    safe_name = Path(filename).name
-    file_path = (LOVE_MEDIA_DIR / safe_name).resolve()
-    if not file_path.is_relative_to(LOVE_MEDIA_DIR) or not file_path.is_file():
+    # 校验最终路径仍在 love 目录内且不允许通过媒体接口读取 json 配置，防止路径穿越
+    file_path = (LOVE_DATA_DIR / filepath).resolve()
+    if (
+        not file_path.is_relative_to(LOVE_DATA_DIR)
+        or not file_path.is_file()
+        or file_path.suffix.lower() == ".json"
+    ):
         raise HTTPException(status_code=404, detail="媒体文件不存在")
 
     return FileResponse(file_path)
