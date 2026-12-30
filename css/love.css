@@ -21,6 +21,10 @@ html, body { margin: 0; padding: 0; }
     radial-gradient(circle at 85% 80%, rgba(251, 113, 133, 0.16) 0%, transparent 48%),
     linear-gradient(180deg, #fff5f6 0%, #ffe8ec 48%, #fdf2f8 100%);
 }
+.love-page.is-scroll-locked {
+  overflow-y: hidden;
+  touch-action: none;
+}
 
 /* 隐藏页面与内部横向滚动条（包括地图内的胶囊与缩略图条） */
 .love-page,
@@ -766,6 +770,94 @@ html, body { margin: 0; padding: 0; }
   opacity: 0.3;
   font-size: 12px;
   user-select: none;
+}
+
+/* ===== One more thing 手绘风隐藏入口 ===== */
+.love-omt-entry {
+  margin-top: 22px;
+  padding: 4px 8px;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  color: rgba(159, 18, 57, 0.68);
+  animation: omtEntryFadeIn 1.15s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.love-omt-entry:active {
+  transform: scale(0.96);
+}
+
+.love-omt-oval-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 176px;
+  height: 52px;
+  animation: omtBreathe 3.6s ease-in-out infinite;
+}
+
+.love-omt-oval-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.love-omt-handwriting {
+  position: relative;
+  z-index: 1;
+  font-family: "Bradley Hand", "Snell Roundhand", "Segoe Script", "Apple Chancery", "Kaiti SC", cursive;
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: #881337;
+  transform: rotate(-1.6deg);
+  white-space: nowrap;
+}
+
+.love-omt-arrow {
+  opacity: 0.55;
+  animation: omtArrowLift 2.2s ease-in-out infinite;
+}
+
+@keyframes omtEntryFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes omtBreathe {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(0.99);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.025);
+  }
+}
+
+@keyframes omtArrowLift {
+  0%, 100% {
+    opacity: 0.38;
+    transform: translateY(2px);
+  }
+  50% {
+    opacity: 0.85;
+    transform: translateY(-3px);
+  }
 }
 
 @media (max-width: 640px) {

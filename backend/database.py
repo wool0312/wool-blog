@@ -73,6 +73,15 @@ def init_database() -> None:
             )
             """
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS love_selfies (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                filename TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
 
 
 def insert_analysis(session_id: str, record: dict[str, Any]) -> int:
@@ -175,3 +184,68 @@ def list_love_answers() -> list[dict[str, Any]]:
             """
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+def list_love_selfies(limit: int = 3) -> list[dict[str, Any]]:
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT id, filename, created_at
+            FROM (
+                SELECT id, filename, created_at
+                FROM love_selfies
+                ORDER BY id DESC
+                LIMIT ?
+            )
+            ORDER BY id ASC
+            """,
+            (limit,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def insert_love_selfie(
+    filename: str,
+    created_at: str,
+    max_keep: int = 3,
+) -> tuple[dict[str, Any], list[str]]:
+    with get_connection() as connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO love_selfies (filename, created_at)
+            VALUES (?, ?)
+            """,
+            (filename, created_at),
+        )
+        new_id = int(cursor.lastrowid)
+        stale_rows = connection.execute(
+            """
+            SELECT id, filename
+            FROM love_selfies
+            ORDER BY id DESC
+            LIMIT -1 OFFSET ?
+            """,
+            (max_keep,),
+        ).fetchall()
+        evicted_files = [row["filename"] for row in stale_rows]
+        if stale_rows:
+            stale_ids = [(row["id"],) for row in stale_rows]
+            connection.executemany("DELETE FROM love_selfies WHERE id = ?", stale_ids)
+
+        row = connection.execute(
+            "SELECT id, filename, created_at FROM love_selfies WHERE id = ?",
+            (new_id,),
+        ).fetchone()
+    return dict(row), evicted_files
+
+
+def delete_love_selfie(selfie_id: int) -> str | None:
+    with get_connection() as connection:
+        row = connection.execute(
+            "SELECT filename FROM love_selfies WHERE id = ?",
+            (selfie_id,),
+        ).fetchone()
+        if not row:
+            return None
+        connection.execute("DELETE FROM love_selfies WHERE id = ?", (selfie_id,))
+    return str(row["filename"])

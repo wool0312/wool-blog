@@ -26,7 +26,12 @@ function safeVibrate(pattern) {
   }
 }
 
-export default function LoveLetterSection({ letter = {}, startDate = "", title = "一周年纪念" }) {
+export default function LoveLetterSection({
+  letter = {},
+  startDate = "",
+  title = "一周年纪念",
+  onTicketSaved,
+}) {
   const [sealPhase, setSealPhase] = useState("sealed"); // sealed | opening | opened
   const [holdProgress, setHoldProgress] = useState(0);
   const [isHolding, setIsHolding] = useState(false);
@@ -37,6 +42,8 @@ export default function LoveLetterSection({ letter = {}, startDate = "", title =
   const holdRafRef = useRef(null);
   const holdStartRef = useRef(0);
   const letterPaperRef = useRef(null);
+  const hasExportedRef = useRef(false);
+  const notifiedSavedRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -235,7 +242,16 @@ export default function LoveLetterSection({ letter = {}, startDate = "", title =
       ctx.restore();
     }
 
+    hasExportedRef.current = true;
     setExportImgUrl(canvas.toDataURL("image/png"));
+  }
+
+  function handleCloseExportModal() {
+    setExportImgUrl(null);
+    if (hasExportedRef.current && !notifiedSavedRef.current) {
+      notifiedSavedRef.current = true;
+      onTicketSaved?.();
+    }
   }
 
   return (
@@ -586,7 +602,7 @@ export default function LoveLetterSection({ letter = {}, startDate = "", title =
       {/* 高清票根预览弹窗 */}
       {exportImgUrl && (
         <div
-          onClick={() => setExportImgUrl(null)}
+          onClick={handleCloseExportModal}
           style={{
             position: "fixed",
             inset: 0,
@@ -641,7 +657,7 @@ export default function LoveLetterSection({ letter = {}, startDate = "", title =
               </a>
               <button
                 type="button"
-                onClick={() => setExportImgUrl(null)}
+                onClick={handleCloseExportModal}
                 style={{
                   padding: "8px 18px",
                   borderRadius: "999px",

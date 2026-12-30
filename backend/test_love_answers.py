@@ -14,10 +14,12 @@ class LoveQuizAnswersTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / "love_answers.db"
+        self.selfies_dir = Path(self.temp.name) / "selfies"
         env = patch.dict(
             os.environ,
             {
                 "DATABASE_PATH": str(self.path),
+                "LOVE_SELFIES_DIR": str(self.selfies_dir),
                 "LOVE_PASSPHRASE": "secret-pass",
                 "LOVE_ACCESS_TOKEN": "secret-token",
             },
@@ -131,6 +133,64 @@ class LoveQuizAnswersTests(unittest.TestCase):
             self.assertEqual(body["easter_egg_type"], "piggy_tease")
             self.assertEqual(body["egg_lines"], ["你才是猪猪！🐷", "快想想口令是什么～"])
             self.assertNotIn("easter_egg", body)
+
+    def test_love_media_serves_bgm_new_with_auth(self):
+        with TestClient(app) as client:
+            unauth = client.get("/api/love/media/audio/bgm-new.mp3")
+            self.assertEqual(unauth.status_code, 401)
+
+            client.cookies.set("love_token", "secret-token")
+            bgm_path = Path(__file__).resolve().parent / "data" / "love" / "audio" / "bgm-new.mp3"
+            if bgm_path.is_file():
+                res = client.get("/api/love/media/audio/bgm-new.mp3")
+                self.assertEqual(res.status_code, 200)
+                self.assertIn("audio", res.headers.get("content-type", ""))
+
+    def test_selfie_upload_keeps_latest_three_and_evicts_oldest(self):
+        with TestClient(app) as client:
+            self.assertEqual(client.get("/api/love/selfies").status_code, 401)
+            unauth_post = client.post(
+                "/api/love/selfies",
+                files={"file": ("a.jpg", b"\xff\xd8\xff\xe0fake1", "image/jpeg")},
+            )
+            self.assertEqual(unauth_post.status_code, 401)
+
+            client.cookies.set("love_token", "secret-token")
+            self.assertEqual(client.get("/api/love/selfies").json(), [])
+
+            uploaded = []
+            for idx in range(4):
+                res = client.post(
+                    "/api/love/selfies",
+                    files={"file": (f"p{idx}.jpg", f"jpeg-{idx}".encode(), "image/jpeg")},
+                )
+                self.assertEqual(res.status_code, 200)
+                body = res.json()
+                uploaded.append(body["selfie"]["filename"])
+                self.assertEqual(len(body["selfies"]), min(idx + 1, 3))
+
+            current = client.get("/api/love/selfies").json()
+            self.assertEqual([item["filename"] for item in current], uploaded[1:])
+
+            # 第 1 张最旧照片已从磁盘清除，返回 404；最新 3 张均可正常读取
+            self.assertEqual(client.get(f"/api/love/media/{uploaded[0]}").status_code, 404)
+            for fname in uploaded[1:]:
+                media_res = client.get(f"/api/love/media/{fname}")
+                self.assertEqual(media_res.status_code, 200)
+
+            # 删除中间一张照片，确认数据库与磁盘同步清除
+            target = current[1]
+            del_res = client.delete(f"/api/love/selfies/{target['id']}")
+            self.assertEqual(del_res.status_code, 200)
+            remaining = del_res.json()["selfies"]
+            self.assertEqual(len(remaining), 2)
+            self.assertNotIn(target["filename"], [item["filename"] for item in remaining])
+            self.assertEqual(client.get(f"/api/love/media/{target['filename']}").status_code, 404)
+            # 重复删除返回 404
+            self.assertEqual(client.delete(f"/api/love/selfies/{target['id']}").status_code, 404)
+
+        with TestClient(app) as unauth_client:
+            self.assertEqual(unauth_client.delete("/api/love/selfies/1").status_code, 401)
 
 
 if __name__ == "__main__":

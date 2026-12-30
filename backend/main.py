@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Query, Request, Response, HTTPException
+from fastapi import FastAPI, File, Query, Request, Response, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pypinyin import lazy_pinyin, Style
@@ -15,10 +15,13 @@ from pydantic import BaseModel, Field, field_validator
 from snownlp import SnowNLP
 
 from backend.database import (
+    delete_love_selfie,
     init_database,
     insert_analysis,
+    insert_love_selfie,
     list_analyses,
     list_love_answers,
+    list_love_selfies,
     upsert_love_answer,
 )
 import uuid
@@ -47,7 +50,7 @@ app = FastAPI(title="Zero to Tech API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_cors_origins(),
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["*"],
     allow_credentials=True,
 )
@@ -111,6 +114,23 @@ LOVE_DATA_DIR = (Path(__file__).resolve().parent / "data" / "love").resolve()
 LOVE_META_PATH = LOVE_DATA_DIR / "meta.json"
 LOVE_FOOTPRINTS_DIR = LOVE_DATA_DIR / "footprints"
 LOVE_COOKIE_NAME = "love_token"
+LOVE_SELFIE_MAX_COUNT = 3
+LOVE_SELFIE_MAX_BYTES = 10 * 1024 * 1024
+ALLOWED_SELFIE_MIME_EXT = {
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/heic": ".heic",
+    "image/heif": ".heif",
+}
+
+
+def _get_love_selfies_dir() -> Path:
+    configured = os.getenv("LOVE_SELFIES_DIR", "").strip()
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return (LOVE_DATA_DIR / "selfies").resolve()
 
 # 可扩展的文字实验室趣味彩蛋规则（按顺序匹配）
 KEYWORD_EASTER_EGGS = [
@@ -219,6 +239,13 @@ def _load_love_content() -> dict:
             stop["photos"] = photos
             footprints.append(stop)
     meta["footprints"] = footprints
+    if "one_more_thing_bgm" not in meta:
+        alt_bgm = LOVE_DATA_DIR / "audio" / "bgm-new.mp3"
+        if alt_bgm.is_file():
+            meta["one_more_thing_bgm"] = {
+                "filename": "audio/bgm-new.mp3",
+                "title": "灰色",
+            }
     return meta
 
 @app.get("/api/love/content")
@@ -251,10 +278,98 @@ def save_love_answer(req: LoveAnswerRequest, request: Request):
         option_index=req.option_index,
     )
 
+
+@app.get("/api/love/selfies")
+def love_selfies(request: Request):
+    if not _is_love_unlocked(request):
+        raise HTTPException(status_code=401, detail="请先在文字实验室输入专属暗号")
+    return list_love_selfies(limit=LOVE_SELFIE_MAX_COUNT)
+
+
+@app.post("/api/love/selfies")
+async def upload_love_selfie(request: Request, file: UploadFile = File(...)):
+    if not _is_love_unlocked(request):
+        raise HTTPException(status_code=401, detail="请先在文字实验室输入专属暗号")
+
+    content_type = (file.content_type or "").split(";")[0].strip().lower()
+    ext = ALLOWED_SELFIE_MIME_EXT.get(content_type)
+    if not ext:
+        suffix = Path(file.filename or "").suffix.lower()
+        if suffix in {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}:
+            ext = ".jpg" if suffix == ".jpeg" else suffix
+        else:
+            raise HTTPException(status_code=400, detail="仅支持上传图片文件")
+
+    raw_bytes = await file.read(LOVE_SELFIE_MAX_BYTES + 1)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="图片内容不能为空")
+    if len(raw_bytes) > LOVE_SELFIE_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="图片体积过大，请重试")
+
+    selfies_dir = _get_love_selfies_dir()
+    selfies_dir.mkdir(parents=True, exist_ok=True)
+    saved_name = f"{uuid.uuid4().hex}{ext}"
+    target_path = (selfies_dir / saved_name).resolve()
+    if not target_path.is_relative_to(selfies_dir):
+        raise HTTPException(status_code=400, detail="非法文件路径")
+    target_path.write_bytes(raw_bytes)
+
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    saved, evicted = insert_love_selfie(
+        filename=f"selfies/{saved_name}",
+        created_at=now,
+        max_keep=LOVE_SELFIE_MAX_COUNT,
+    )
+
+    for old_rel in evicted:
+        old_name = Path(old_rel).name
+        old_path = (selfies_dir / old_name).resolve()
+        if old_path.is_relative_to(selfies_dir):
+            old_path.unlink(missing_ok=True)
+
+    return {
+        "selfie": saved,
+        "selfies": list_love_selfies(limit=LOVE_SELFIE_MAX_COUNT),
+    }
+
+
+@app.delete("/api/love/selfies/{selfie_id}")
+def remove_love_selfie(selfie_id: int, request: Request):
+    if not _is_love_unlocked(request):
+        raise HTTPException(status_code=401, detail="请先在文字实验室输入专属暗号")
+
+    removed_filename = delete_love_selfie(selfie_id)
+    if not removed_filename:
+        raise HTTPException(status_code=404, detail="照片不存在")
+
+    selfies_dir = _get_love_selfies_dir()
+    file_path = (selfies_dir / Path(removed_filename).name).resolve()
+    if file_path.is_relative_to(selfies_dir):
+        file_path.unlink(missing_ok=True)
+
+    return {
+        "deleted_id": selfie_id,
+        "selfies": list_love_selfies(limit=LOVE_SELFIE_MAX_COUNT),
+    }
+
+
 @app.get("/api/love/media/{filepath:path}")
 def love_media(filepath: str, request: Request):
     if not _is_love_unlocked(request):
         raise HTTPException(status_code=401, detail="请先在文字实验室输入专属暗号")
+
+    # 自拍目录支持独立路径配置，同时保持与 love 媒体目录相同的路径穿越防护
+    if filepath.startswith("selfies/"):
+        selfies_dir = _get_love_selfies_dir()
+        rel_selfie = filepath[len("selfies/"):]
+        file_path = (selfies_dir / rel_selfie).resolve()
+        if (
+            not file_path.is_relative_to(selfies_dir)
+            or not file_path.is_file()
+            or file_path.suffix.lower() == ".json"
+        ):
+            raise HTTPException(status_code=404, detail="媒体文件不存在")
+        return FileResponse(file_path)
 
     # 校验最终路径仍在 love 目录内且不允许通过媒体接口读取 json 配置，防止路径穿越
     file_path = (LOVE_DATA_DIR / filepath).resolve()
