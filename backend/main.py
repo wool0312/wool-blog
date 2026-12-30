@@ -112,6 +112,37 @@ LOVE_META_PATH = LOVE_DATA_DIR / "meta.json"
 LOVE_FOOTPRINTS_DIR = LOVE_DATA_DIR / "footprints"
 LOVE_COOKIE_NAME = "love_token"
 
+# 可扩展的文字实验室趣味彩蛋规则（按顺序匹配）
+KEYWORD_EASTER_EGGS = [
+    {
+        "type": "new_year_sheep",
+        "keywords": ("新年快乐", "元旦快乐", "新年好", "happy new year"),
+        "lines": [
+            "新年快乐呀！🎆",
+            "等等……今天还是什么日子呀？",
+        ],
+    },
+    {
+        "type": "piggy_tease",
+        "keywords": ("猪猪",),
+        "lines": [
+            "你才是猪猪！🐷",
+            "快想想口令是什么～",
+        ],
+    },
+]
+
+
+def _detect_keyword_easter_egg(text: str) -> dict | None:
+    normalized = text.strip().lower()
+    for rule in KEYWORD_EASTER_EGGS:
+        if any(kw in normalized for kw in rule["keywords"]):
+            return {
+                "easter_egg_type": rule["type"],
+                "egg_lines": list(rule["lines"]),
+            }
+    return None
+
 def _get_love_secret(key: str) -> str:
     return os.getenv(key, "").strip()
 
@@ -157,7 +188,10 @@ def analyze(req: AnalyzeRequest, request: Request, response: Response):
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     insert_analysis(sid, result)          # 存的时候盖上这个会话的记号
-    return result                     # ← 返回体一个字没变，session_id 只走 cookie
+    keyword_egg = _detect_keyword_easter_egg(text)
+    if keyword_egg:
+        result.update(keyword_egg)
+    return result                     # ← 正常返回，命中彩蛋时附带 easter_egg_type
 
 @app.get("/api/history")
 def history(request: Request, response: Response, limit: int = Query(default=10, ge=1, le=100)):

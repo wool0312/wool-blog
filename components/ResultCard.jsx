@@ -10,12 +10,6 @@ export default function ResultCard({ result, onOpenHistory }) {
   const [overloadActive, setOverloadActive] = useState(false);
 
   const isEasterEgg = Boolean(result?.easter_egg);
-  const original = result
-    ? result.text
-    : "今天的风很轻，适合把脑海里的想法慢慢写下来。";
-  const pinyin = result ? result.pinyin : "jīn tiān de fēng hěn qīng …";
-  const score = result ? result.score : 0.86;
-  const label = result ? result.label : "偏积极";
 
   useEffect(() => {
     animate(cardRef.current, {
@@ -24,11 +18,15 @@ export default function ResultCard({ result, onOpenHistory }) {
       duration: 700,
       ease: "outBack",
     });
+  }, []);
+
+  useEffect(() => {
+    if (!result || isEasterEgg || !scoreRef.current) return;
     animate(scoreRef.current, {
       innerHTML: scrambleText({ chars: "0-9" }),
-      duration: 1500,
+      duration: 900,
     });
-  }, []);
+  }, [result, isEasterEgg]);
 
   useEffect(() => {
     setOverloadActive(isEasterEgg);
@@ -47,28 +45,34 @@ export default function ResultCard({ result, onOpenHistory }) {
           </button>
         </div>
 
-        <div className="result-stack">
-          <div className="result-item">
-            <span>原文</span>
-            <p>{original}</p>
-          </div>
-          <div className="result-item">
-            <span>拼音</span>
-            <p>{pinyin}</p>
-          </div>
-          <div className="result-grid">
-            <div className="result-badge">
-              <span>情感分数</span>
-              <strong data-score ref={scoreRef}>
-                {isEasterEgg ? "∞" : score}
-              </strong>
+        {result ? (
+          <div className="result-stack">
+            <div className="result-item">
+              <span>原文</span>
+              <p>{result.text}</p>
             </div>
-            <div className="result-badge">
-              <span>情感判断</span>
-              <strong>{label}</strong>
+            <div className="result-item">
+              <span>拼音</span>
+              <p>{result.pinyin}</p>
+            </div>
+            <div className="result-grid">
+              <div className="result-badge">
+                <span>情感分数</span>
+                <strong data-score ref={scoreRef}>
+                  {isEasterEgg ? "∞" : result.score}
+                </strong>
+              </div>
+              <div className="result-badge">
+                <span>情感判断</span>
+                <strong>{result.label}</strong>
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="result-empty">
+            <p>分析结果会显示在这里。</p>
+          </div>
+        )}
       </article>
 
       <LoveOverloadEffect

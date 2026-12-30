@@ -617,7 +617,7 @@ html, body { margin: 0; padding: 0; }
   width: 100%;
   max-width: 390px;
   box-sizing: border-box;
-  padding: 34px 26px 30px;
+  padding: 40px 28px;
   border-radius: 22px;
   background: linear-gradient(165deg, rgba(255, 254, 251, 0.95) 0%, rgba(255, 245, 247, 0.95) 100%);
   border: 1px solid rgba(225, 29, 72, 0.16);
@@ -631,19 +631,6 @@ html, body { margin: 0; padding: 0; }
   text-align: center;
 }
 
-.love-talk-pill {
-  display: inline-block;
-  padding: 4px 13px;
-  border-radius: 999px;
-  border: 1px solid rgba(225, 29, 72, 0.22);
-  background: rgba(255, 241, 242, 0.85);
-  color: #be123c;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  margin-bottom: 18px;
-}
-
 .love-talk-question {
   margin: 0;
   font-size: clamp(21px, 5vw, 25px);
@@ -651,21 +638,6 @@ html, body { margin: 0; padding: 0; }
   font-weight: 700;
   color: #4c0519;
   letter-spacing: 0.03em;
-}
-
-.love-talk-divider {
-  width: 44px;
-  height: 1.5px;
-  background: linear-gradient(90deg, transparent, rgba(225, 29, 72, 0.45), transparent);
-  margin: 22px 0 18px;
-}
-
-.love-talk-hint {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.75;
-  color: #9f1239;
-  opacity: 0.78;
 }
 
 @keyframes loveFadeUp {

@@ -110,6 +110,28 @@ class LoveQuizAnswersTests(unittest.TestCase):
             )
             self.assertEqual(r_empty.status_code, 422)
 
+    def test_new_year_keyword_easter_egg(self):
+        with TestClient(app) as client:
+            res = client.post("/api/analyze", json={"text": "宝宝新年快乐呀！"})
+            self.assertEqual(res.status_code, 200)
+            body = res.json()
+            self.assertEqual(body["easter_egg_type"], "new_year_sheep")
+            self.assertEqual(len(body["egg_lines"]), 2)
+            self.assertNotIn("easter_egg", body)
+
+            normal = client.post("/api/analyze", json={"text": "今天天气真不错"})
+            self.assertEqual(normal.status_code, 200)
+            self.assertNotIn("easter_egg_type", normal.json())
+
+    def test_piggy_keyword_easter_egg(self):
+        with TestClient(app) as client:
+            res = client.post("/api/analyze", json={"text": "你是小猪猪吗"})
+            self.assertEqual(res.status_code, 200)
+            body = res.json()
+            self.assertEqual(body["easter_egg_type"], "piggy_tease")
+            self.assertEqual(body["egg_lines"], ["你才是猪猪！🐷", "快想想口令是什么～"])
+            self.assertNotIn("easter_egg", body)
+
 
 if __name__ == "__main__":
     unittest.main()

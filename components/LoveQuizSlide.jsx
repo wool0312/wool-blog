@@ -111,12 +111,7 @@ export default function LoveQuizSlide({
         </p>
 
         <div className="love-talk-card" data-anim style={{ opacity: 0 }}>
-          <span className="love-talk-pill">✦ 当面聊聊</span>
           <h2 className="love-talk-question love-serif">{item.question}</h2>
-          <div className="love-talk-divider" aria-hidden="true" />
-          <p className="love-talk-hint">
-            {item.hint || "这一题不用写下来，抬起头看着我，我们当面聊聊就好。"}
-          </p>
         </div>
       </section>
     );
@@ -253,20 +248,12 @@ export default function LoveQuizSlide({
     );
   }
 
-  // ===== 题型 2：无对错的偏爱选择题（写入数据库） =====
+  // ===== 题型 2：无对错的偏爱选择题（写入数据库，打开时默认不预选） =====
   if (type === "poll") {
     const normalizedOptions = (item.options || []).map((opt, idx) =>
       normalizePollOption(opt, idx, item)
     );
-    const savedIndex =
-      typeof savedAnswer?.option_index === "number" &&
-      savedAnswer.option_index >= 0 &&
-      savedAnswer.option_index < normalizedOptions.length
-        ? savedAnswer.option_index
-        : savedAnswer?.answer
-          ? normalizedOptions.findIndex((o) => o.label === savedAnswer.answer)
-          : -1;
-    const activeIdx = pendingPollIdx !== null ? pendingPollIdx : savedIndex >= 0 ? savedIndex : null;
+    const activeIdx = pendingPollIdx;
     const activeOpt = activeIdx !== null ? normalizedOptions[activeIdx] : null;
 
     return (
@@ -324,7 +311,7 @@ export default function LoveQuizSlide({
       data-slide-index={slideIndex}
     >
       <p className="love-kicker" data-anim style={{ opacity: 0 }}>
-        QUIZ {quizNumber}
+        QUIZ {quizNumber} · {item.badge || "MEMORY QUIZ"}
       </p>
       <h2
         className="love-heading love-serif"
