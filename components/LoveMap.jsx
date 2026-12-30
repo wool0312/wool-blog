@@ -245,6 +245,13 @@ export default function LoveMap({ footprints = [] }) {
     el.style.setProperty("--sheen-opacity", "0");
   }
 
+  // 翻到背面时立刻重置珠光与微倾，避免背面隐藏层在 iOS Safari 触发合成重绘闪现
+  useEffect(() => {
+    if (isFlipped) {
+      resetPolaroidSheen();
+    }
+  }, [isFlipped]);
+
   // 弹窗打开且在正面时，被动监听手机陀螺仪轻微倾斜
   useEffect(() => {
     if (modalPhotoIdx === null || isFlipped) return;
@@ -972,6 +979,9 @@ export default function LoveMap({ footprints = [] }) {
             onClick={(e) => {
               e.stopPropagation();
               setShowFlipHint(false);
+              if (!isFlipped) {
+                resetPolaroidSheen();
+              }
               setIsFlipped((f) => !f);
             }}
             onPointerMove={(e) => {
@@ -1016,8 +1026,15 @@ export default function LoveMap({ footprints = [] }) {
                     style={{
                       position: "absolute",
                       inset: 0,
+                      transform: "rotateY(0deg) translateZ(1px)",
                       backfaceVisibility: "hidden",
                       WebkitBackfaceVisibility: "hidden",
+                      opacity: isFlipped ? 0 : 1,
+                      visibility: isFlipped ? "hidden" : "visible",
+                      pointerEvents: isFlipped ? "none" : "auto",
+                      transition: isFlipped
+                        ? "opacity 0s linear 0.18s, visibility 0s linear 0.18s"
+                        : "opacity 0s linear 0.12s, visibility 0s linear 0.12s",
                       background: "#ffffff",
                       borderRadius: "8px",
                       padding: "14px 14px 22px",
@@ -1028,8 +1045,12 @@ export default function LoveMap({ footprints = [] }) {
                       overflow: "hidden",
                     }}
                   >
-                    <div key={`sweep-${modalPhoto.filename}`} className="polaroid-auto-sweep" />
-                    <div className="polaroid-sheen" />
+                    {!isFlipped && (
+                      <>
+                        <div key={`sweep-${modalPhoto.filename}`} className="polaroid-auto-sweep" />
+                        <div className="polaroid-sheen" />
+                      </>
+                    )}
 
                     <div style={{ flex: 1, borderRadius: "4px", overflow: "hidden", background: "#fce7f3" }}>
                       <img
@@ -1064,7 +1085,8 @@ export default function LoveMap({ footprints = [] }) {
                       inset: 0,
                       backfaceVisibility: "hidden",
                       WebkitBackfaceVisibility: "hidden",
-                      transform: "rotateY(180deg)",
+                      transform: "rotateY(180deg) translateZ(1px)",
+                      pointerEvents: isFlipped ? "auto" : "none",
                       background: "#fffafb",
                       border: "1px solid #fecdd3",
                       borderRadius: "8px",

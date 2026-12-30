@@ -58,15 +58,29 @@ export default function LoveView() {
     };
   }, []);
 
-  // 隐藏入口出现后提前预加载新 BGM，确保触发时即刻响起
+  // 隐藏入口出现后：提前预加载新 BGM，并平滑滚到底部让 one more thing? 自动进入视野
   useEffect(() => {
-    if (showOneMoreEntry && altAudioRef.current && altAudioRef.current.readyState === 0) {
+    if (!showOneMoreEntry) return;
+
+    if (altAudioRef.current && altAudioRef.current.readyState === 0) {
       try {
         altAudioRef.current.load();
       } catch {
         // 忽略预加载异常
       }
     }
+
+    const scrollTimer = setTimeout(() => {
+      const scroller = mainRef.current;
+      if (scroller) {
+        scroller.scrollTo({
+          top: scroller.scrollHeight,
+          behavior: "smooth",
+        });
+      }
+    }, 60);
+
+    return () => clearTimeout(scrollTimer);
   }, [showOneMoreEntry]);
 
   useEffect(() => {
