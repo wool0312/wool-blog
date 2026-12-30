@@ -4,6 +4,7 @@ import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Query, Request, Response, HTTPException
@@ -13,7 +14,13 @@ from pypinyin import lazy_pinyin, Style
 from pydantic import BaseModel, Field, field_validator
 from snownlp import SnowNLP
 
-from backend.database import init_database, insert_analysis, list_analyses
+from backend.database import (
+    init_database,
+    insert_analysis,
+    list_analyses,
+    list_love_answers,
+    upsert_love_answer,
+)
 import uuid
 
 load_dotenv(Path(__file__).parent / ".env")
@@ -65,6 +72,30 @@ class AnalyzeRequest(BaseModel):
         value = value.strip()
         if not value:
             raise ValueError("文本内容不能为空")
+        return value
+
+
+class LoveAnswerRequest(BaseModel):
+    question_id: str = Field(min_length=1, max_length=120)
+    question: str = Field(default="", max_length=500)
+    answer_type: Literal["open", "poll", "choice"] = "open"
+    answer: str = Field(max_length=2000)
+    option_index: int | None = Field(default=None, ge=0)
+
+    @field_validator("question_id")
+    @classmethod
+    def validate_question_id(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("题目标识不能为空")
+        return value
+
+    @field_validator("answer")
+    @classmethod
+    def validate_answer(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("回答内容不能为空")
         return value
 
 
@@ -163,6 +194,28 @@ def love_content(request: Request):
     if not LOVE_META_PATH.exists():
         raise HTTPException(status_code=404, detail="纪念页内容尚未配置")
     return _load_love_content()
+
+
+@app.get("/api/love/answers")
+def love_answers(request: Request):
+    if not _is_love_unlocked(request):
+        raise HTTPException(status_code=401, detail="请先在文字实验室输入专属暗号")
+    return list_love_answers()
+
+
+@app.post("/api/love/answers")
+def save_love_answer(req: LoveAnswerRequest, request: Request):
+    if not _is_love_unlocked(request):
+        raise HTTPException(status_code=401, detail="请先在文字实验室输入专属暗号")
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return upsert_love_answer(
+        question_id=req.question_id,
+        question=req.question.strip(),
+        answer_type=req.answer_type,
+        answer=req.answer,
+        timestamp=now,
+        option_index=req.option_index,
+    )
 
 @app.get("/api/love/media/{filepath:path}")
 def love_media(filepath: str, request: Request):

@@ -1,0 +1,115 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from backend.main import app
+
+
+class LoveQuizAnswersTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name) / "love_answers.db"
+        env = patch.dict(
+            os.environ,
+            {
+                "DATABASE_PATH": str(self.path),
+                "LOVE_PASSPHRASE": "secret-pass",
+                "LOVE_ACCESS_TOKEN": "secret-token",
+            },
+        )
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_requires_love_unlock_cookie(self):
+        with TestClient(app) as client:
+            self.assertEqual(client.get("/api/love/answers").status_code, 401)
+            res = client.post(
+                "/api/love/answers",
+                json={
+                    "question_id": "open-1",
+                    "question": "今年最难忘的瞬间？",
+                    "answer_type": "open",
+                    "answer": "在海边看日落",
+                },
+            )
+            self.assertEqual(res.status_code, 401)
+
+    def test_save_list_and_upsert_answers(self):
+        with TestClient(app) as client:
+            client.cookies.set("love_token", "secret-token")
+
+            self.assertEqual(client.get("/api/love/answers").json(), [])
+
+            # 保存自由填空开放题
+            r1 = client.post(
+                "/api/love/answers",
+                json={
+                    "question_id": "best-moment",
+                    "question": "今年最难忘的瞬间是什么？",
+                    "answer_type": "open",
+                    "answer": "  在大阪一起看夺冠那晚  ",
+                },
+            )
+            self.assertEqual(r1.status_code, 200)
+            body1 = r1.json()
+            self.assertEqual(body1["question_id"], "best-moment")
+            self.assertEqual(body1["answer"], "在大阪一起看夺冠那晚")
+            self.assertEqual(body1["answer_type"], "open")
+            self.assertIsNone(body1["option_index"])
+            created_at = body1["created_at"]
+
+            # 保存偏爱选择题
+            r2 = client.post(
+                "/api/love/answers",
+                json={
+                    "question_id": "next-trip",
+                    "question": "明年最想先去哪？",
+                    "answer_type": "poll",
+                    "answer": "去海边发呆看日落",
+                    "option_index": 0,
+                },
+            )
+            self.assertEqual(r2.status_code, 200)
+            self.assertEqual(r2.json()["option_index"], 0)
+
+            # 修改同一道开放题（upsert 覆盖原答案但保留 created_at）
+            r3 = client.post(
+                "/api/love/answers",
+                json={
+                    "question_id": "best-moment",
+                    "question": "今年最难忘的瞬间是什么？",
+                    "answer_type": "open",
+                    "answer": "在大阪一起看夺冠，还有回程那晚的夜宵",
+                },
+            )
+            self.assertEqual(r3.status_code, 200)
+            self.assertEqual(r3.json()["created_at"], created_at)
+            self.assertEqual(r3.json()["answer"], "在大阪一起看夺冠，还有回程那晚的夜宵")
+
+            # 查询全部已保存答案
+            saved = client.get("/api/love/answers").json()
+            self.assertEqual(len(saved), 2)
+            by_id = {row["question_id"]: row for row in saved}
+            self.assertEqual(by_id["best-moment"]["answer"], "在大阪一起看夺冠，还有回程那晚的夜宵")
+            self.assertEqual(by_id["next-trip"]["option_index"], 0)
+
+            # 空白回答被校验拒绝
+            r_empty = client.post(
+                "/api/love/answers",
+                json={
+                    "question_id": "best-moment",
+                    "question": "今年最难忘的瞬间是什么？",
+                    "answer_type": "open",
+                    "answer": "   ",
+                },
+            )
+            self.assertEqual(r_empty.status_code, 422)
+
+
+if __name__ == "__main__":
+    unittest.main()

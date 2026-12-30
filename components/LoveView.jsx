@@ -7,6 +7,7 @@ import { animate, stagger } from "animejs";
 import "../css/love.css";
 import FloatingHearts from "./FloatingHearts.jsx";
 import LoveLetterSection from "./LoveLetterSection.jsx";
+import LoveQuizSlide from "./LoveQuizSlide.jsx";
 
 const LoveMap = dynamic(() => import("./LoveMap.jsx"), { ssr: false });
 
@@ -16,6 +17,7 @@ export default function LoveView() {
   const [data, setData] = useState(null);
   const [status, setStatus] = useState("loading");
   const [answers, setAnswers] = useState({});
+  const [savedAnswers, setSavedAnswers] = useState({});
   const [playing, setPlaying] = useState(false);
   const [activeSlide, setActiveSlide] = useState(0);
 
@@ -26,17 +28,34 @@ export default function LoveView() {
   useEffect(() => {
     async function loadContent() {
       try {
-        const res = await fetch(`${API}/api/love/content`, {
-          credentials: "include",
-          cache: "no-store",
-        });
-        if (res.status === 401) {
+        const [contentRes, answersRes] = await Promise.all([
+          fetch(`${API}/api/love/content`, {
+            credentials: "include",
+            cache: "no-store",
+          }),
+          fetch(`${API}/api/love/answers`, {
+            credentials: "include",
+            cache: "no-store",
+          }).catch(() => null),
+        ]);
+        if (contentRes.status === 401) {
           setStatus("locked");
           return;
         }
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = await res.json();
+        if (!contentRes.ok) throw new Error(`HTTP ${contentRes.status}`);
+        const json = await contentRes.json();
         setData(json);
+
+        if (answersRes && answersRes.ok) {
+          const savedList = await answersRes.json();
+          const map = {};
+          for (const item of savedList || []) {
+            if (item?.question_id) {
+              map[item.question_id] = item;
+            }
+          }
+          setSavedAnswers(map);
+        }
         setStatus("ready");
       } catch {
         setStatus("error");
@@ -44,6 +63,28 @@ export default function LoveView() {
     }
     loadContent();
   }, []);
+
+  async function handleSaveQuizAnswer(payload) {
+    const res = await fetch(`${API}/api/love/answers`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      let detail = "保存失败，请稍后重试";
+      try {
+        const errBody = await res.json();
+        if (typeof errBody?.detail === "string") detail = errBody.detail;
+      } catch {
+        // 忽略非 JSON 错误体
+      }
+      throw new Error(detail);
+    }
+    const saved = await res.json();
+    setSavedAnswers((prev) => ({ ...prev, [saved.question_id]: saved }));
+    return saved;
+  }
 
   // 监听每一屏进入视口：更新右侧进度点 + 触发 animejs 交错入场动效
   useEffect(() => {
@@ -254,48 +295,22 @@ export default function LoveView() {
         </section>
       )}
 
-      {/* 第 4 屏：默契小问答 */}
+      {/* 第 4 屏：默契小问答（支持选择题 / 偏爱题 / 开放翻牌题 / 当面聊） */}
       {quizList.map((q, qIdx) => {
-        const picked = answers[qIdx];
-        const isAnswered = picked !== undefined;
-        const isRight = picked === q.answer_index;
+        const qId = q.id || `quiz-${qIdx}`;
         return (
-          <section
-            key={qIdx}
-            className="love-slide"
-            data-slide={`quiz-${qIdx}`}
-            data-slide-index={slideCursor++}
-          >
-            <p className="love-kicker" data-anim style={{ opacity: 0 }}>
-              QUIZ 0{qIdx + 1}
-            </p>
-            <h2
-              className="love-heading love-serif"
-              style={{ maxWidth: "360px", marginBottom: "24px", opacity: 0 }}
-              data-anim
-            >
-              {q.question}
-            </h2>
-            <div className="love-quiz-box">
-              {q.options.map((opt, oIdx) => (
-                <button
-                  key={oIdx}
-                  type="button"
-                  data-anim
-                  style={{ opacity: 0 }}
-                  onClick={() => setAnswers((prev) => ({ ...prev, [qIdx]: oIdx }))}
-                  className={`love-quiz-opt ${picked === oIdx ? "is-picked" : ""}`}
-                >
-                  {opt}
-                </button>
-              ))}
-            </div>
-            {isAnswered && (
-              <div className={`love-quiz-reply ${isRight ? "is-right" : "is-wrong"}`}>
-                {isRight ? q.right_reply : q.wrong_reply}
-              </div>
-            )}
-          </section>
+          <LoveQuizSlide
+            key={qId}
+            item={q}
+            index={qIdx}
+            slideIndex={slideCursor++}
+            savedAnswer={savedAnswers[qId]}
+            onSaveAnswer={handleSaveQuizAnswer}
+            pickedChoice={answers[qIdx]}
+            onPickChoice={(oIdx) =>
+              setAnswers((prev) => ({ ...prev, [qIdx]: oIdx }))
+            }
+          />
         );
       })}
 
