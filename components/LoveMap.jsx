@@ -20,9 +20,30 @@ const FLIGHT_CONFIG = {
   tourIntervalMs: 6500 // 「重温这一年」每站总间隔（需大于前三项之和）
 };
 
+// 缩放层级达到该值时，展开视野内未选中城市的文字胶囊；低于该值时收起为小圆点防重叠
+const LABEL_ZOOM_THRESHOLD = 6.5;
+
 // 判断是否为大本营（天津或标记了 is_home: true）
 function isHomeCity(item) {
   return Boolean(item?.is_home || item?.city === "天津");
+}
+
+// 判断是否为云端连线 / 赛博约会节点
+function isRemoteStop(item) {
+  return Boolean(item?.is_remote || item?.remote_link);
+}
+
+// 获取站点在地图上的显示坐标（云端节点自动落在双城贝塞尔弧线的最高中点）
+function getStopLatLng(item) {
+  if (item?.remote_link?.from && item?.remote_link?.to) {
+    const mid = evalBezierAt(
+      [item.remote_link.from.lat, item.remote_link.from.lng],
+      [item.remote_link.to.lat, item.remote_link.to.lng],
+      0.5
+    );
+    return [mid.lat, mid.lng];
+  }
+  return [item.lat, item.lng];
 }
 
 // 计算二次贝塞尔控制点（自动向屏幕上方优雅拱起）
@@ -86,6 +107,8 @@ function easeInOutSine(t) {
 
 export default function LoveMap({ footprints = [] }) {
   const [activeIndex, setActiveIndex] = useState(0);
+  const [activeTrip, setActiveTrip] = useState("ALL");
+  const [activePhotoGroup, setActivePhotoGroup] = useState(null);
   const [focusTick, setFocusTick] = useState(0);
   const [isTouring, setIsTouring] = useState(false);
   const [modalPhotoIdx, setModalPhotoIdx] = useState(null);
@@ -95,8 +118,13 @@ export default function LoveMap({ footprints = [] }) {
   const mapContainerRef = useRef(null);
   const mapRef = useRef(null);
   const markersRef = useRef([]);
+  const polylinesRef = useRef([]);
+  const remoteOverlaysRef = useRef([]);
   const isFirstRenderRef = useRef(true);
   const prevIndexRef = useRef(0);
+  const activeIndexRef = useRef(0);
+  const activeTripRef = useRef("ALL");
+  const skipNextFlightRef = useRef(false);
 
   // 运镜与纸飞机动画清理句柄
   const planeRafRef = useRef(null);
@@ -107,10 +135,93 @@ export default function LoveMap({ footprints = [] }) {
 
   // 拍立得珠光与微倾控制句柄（直接更新 CSS 变量，锁死 60fps）
   const polaroidCardRef = useRef(null);
+  const photoStripRef = useRef(null);
+
+  // 提取所有不重复的旅程篇章（按出现顺序）
+  const trips = [];
+  footprints.forEach((f) => {
+    if (f.trip && !trips.includes(f.trip)) trips.push(f.trip);
+  });
+
+  const visibleIndices = footprints
+    .map((f, idx) => ({ f, idx }))
+    .filter(({ f }) => activeTrip === "ALL" || f.trip === activeTrip)
+    .map(({ idx }) => idx);
 
   const active = footprints[activeIndex];
   const photos = active?.photos || [];
-  const modalPhoto = modalPhotoIdx !== null ? photos[modalPhotoIdx] : null;
+
+  // 提取当前城市的子相册分组（仅在某城市存在 2 个及以上 group 时显示切换胶囊）
+  const photoGroups = [];
+  photos.forEach((p) => {
+    if (p.group && !photoGroups.includes(p.group)) photoGroups.push(p.group);
+  });
+  const currentPhotoGroup =
+    photoGroups.length > 1
+      ? activePhotoGroup && photoGroups.includes(activePhotoGroup)
+        ? activePhotoGroup
+        : photoGroups[0]
+      : null;
+  const displayedPhotos = currentPhotoGroup
+    ? photos.filter((p) => p.group === currentPhotoGroup)
+    : photos;
+  const modalPhoto = modalPhotoIdx !== null ? displayedPhotos[modalPhotoIdx] : null;
+
+  // 切换城市时重置子相册分组与照片滚动条位置
+  useEffect(() => {
+    setActivePhotoGroup(null);
+    setModalPhotoIdx(null);
+    photoStripRef.current?.scrollTo({ left: 0 });
+  }, [activeIndex]);
+
+  function syncMapStyles(zoomOverride) {
+    const map = mapRef.current;
+    if (!map) return;
+    const zoom = zoomOverride ?? map.getZoom();
+    const curIdx = activeIndexRef.current;
+    const curTrip = activeTripRef.current;
+
+    markersRef.current.forEach((marker, idx) => {
+      const item = footprints[idx];
+      if (!item) return;
+      const isActive = idx === curIdx;
+      const inTrip = curTrip === "ALL" || item.trip === curTrip;
+      const showLabel = isActive || (inTrip && zoom >= LABEL_ZOOM_THRESHOLD);
+      const muted = !inTrip && !isActive;
+
+      marker.setIcon(
+        createPinIcon(isActive, item.city, isHomeCity(item), showLabel, muted, isRemoteStop(item))
+      );
+      marker.setZIndexOffset(isActive ? 800 : muted ? -100 : showLabel ? 200 : 100);
+    });
+
+    polylinesRef.current.forEach(({ line, fromIdx, toIdx }) => {
+      if (curTrip === "ALL") {
+        line.setStyle({ opacity: 0.25, weight: 1.8 });
+      } else {
+        const bothInTrip =
+          footprints[fromIdx]?.trip === curTrip && footprints[toIdx]?.trip === curTrip;
+        line.setStyle({
+          opacity: bothInTrip ? 0.45 : 0.07,
+          weight: bothInTrip ? 2.2 : 1.4,
+        });
+      }
+    });
+
+    remoteOverlaysRef.current.forEach(({ idx, line, fromMarker, toMarker, fromName, toName }) => {
+      const item = footprints[idx];
+      const isFocused = idx === curIdx || (curTrip !== "ALL" && item?.trip === curTrip);
+      const inAll = curTrip === "ALL";
+      line.setStyle({
+        opacity: isFocused ? 0.78 : inAll ? 0.24 : 0.06,
+        weight: isFocused ? 2.6 : 1.6,
+      });
+      fromMarker.setIcon(createRemoteEndpointIcon(fromName, isFocused, !isFocused && !inAll));
+      toMarker.setIcon(createRemoteEndpointIcon(toName, isFocused, !isFocused && !inAll));
+      fromMarker.setZIndexOffset(isFocused ? 500 : -50);
+      toMarker.setZIndexOffset(isFocused ? 500 : -50);
+    });
+  }
 
   function updatePolaroidSheen(nx, ny) {
     const el = polaroidCardRef.current;
@@ -175,30 +286,70 @@ export default function LoveMap({ footprints = [] }) {
     }
   }
 
-  // 一键全景
+  // 一键全景（回到全部篇章视角）
   function fitAll() {
-    setIsTouring(false);
-    clearFlightAnimation();
-    const map = mapRef.current;
-    if (!map || footprints.length === 0) return;
-    map.stop();
-    if (footprints.length === 1) {
-      map.flyTo([footprints[0].lat, footprints[0].lng], 9, { duration: 1.0 });
-    } else {
-      const bottomPad = Math.min(185, Math.round(map.getSize().y * 0.4));
-      const bounds = L.latLngBounds(footprints.map((f) => [f.lat, f.lng]));
-      map.flyToBounds(bounds, {
-        paddingTopLeft: [44, 68],
-        paddingBottomRight: [44, bottomPad],
-        maxZoom: 7,
-        duration: 1.0,
-      });
-    }
+    selectTrip("ALL");
   }
 
-  // 切换地点（手动点击时自动停止漫游）
+  // 切换旅程篇章并自动框选对应区域
+  function selectTrip(tripName) {
+    setIsTouring(false);
+    clearFlightAnimation();
+    activeTripRef.current = tripName;
+    setActiveTrip(tripName);
+
+    const targetIndices = footprints
+      .map((f, idx) => ({ f, idx }))
+      .filter(({ f }) => tripName === "ALL" || f.trip === tripName)
+      .map(({ idx }) => idx);
+
+    if (targetIndices.length > 0 && !targetIndices.includes(activeIndexRef.current)) {
+      skipNextFlightRef.current = true;
+      prevIndexRef.current = targetIndices[0];
+      activeIndexRef.current = targetIndices[0];
+      setActiveIndex(targetIndices[0]);
+    }
+
+    const map = mapRef.current;
+    if (!map || targetIndices.length === 0) return;
+    map.stop();
+
+    const topPad = trips.length > 0 ? 96 : 68;
+    const bottomPad = Math.min(185, Math.round(map.getSize().y * 0.4));
+
+    const boundPts = [];
+    targetIndices.forEach((i) => {
+      const f = footprints[i];
+      boundPts.push(getStopLatLng(f));
+      if (f.remote_link?.from && f.remote_link?.to) {
+        boundPts.push([f.remote_link.from.lat, f.remote_link.from.lng]);
+        boundPts.push([f.remote_link.to.lat, f.remote_link.to.lng]);
+      }
+    });
+
+    if (boundPts.length === 1) {
+      map.flyTo(boundPts[0], 9, { duration: 0.9 });
+    } else {
+      const bounds = L.latLngBounds(boundPts);
+      map.flyToBounds(bounds, {
+        paddingTopLeft: [44, topPad],
+        paddingBottomRight: [44, bottomPad],
+        maxZoom: tripName === "ALL" ? 7 : 8.5,
+        duration: 0.9,
+      });
+    }
+    syncMapStyles();
+  }
+
+  // 切换地点（手动点击时自动停止漫游；若点了其他篇章的点位，自动切回全部视角）
   function selectCity(idx) {
     setIsTouring(false);
+    const targetTrip = footprints[idx]?.trip;
+    if (activeTripRef.current !== "ALL" && targetTrip !== activeTripRef.current) {
+      activeTripRef.current = "ALL";
+      setActiveTrip("ALL");
+    }
+    activeIndexRef.current = idx;
     setActiveIndex(idx);
     setFocusTick((t) => t + 1);
   }
@@ -243,56 +394,114 @@ export default function LoveMap({ footprints = [] }) {
       tileOpts
     ).addTo(map);
 
-    // 静态航线：二次贝塞尔虚线弧线
-    if (footprints.length > 1) {
-      for (let i = 0; i < footprints.length - 1; i++) {
-        const arcPoints = buildBezierArc(
-          [footprints[i].lat, footprints[i].lng],
-          [footprints[i + 1].lat, footprints[i + 1].lng]
-        );
-        L.polyline(arcPoints, {
-          color: "#e11d48",
-          weight: 2,
-          dashArray: "5, 8",
-          opacity: 0.38,
-        }).addTo(map);
-      }
+    // 静态航线：仅串联真实旅行城市（跳过云端连线节点，避免红色航线绕道中点）
+    polylinesRef.current = [];
+    const physicalIndices = footprints
+      .map((f, idx) => ({ f, idx }))
+      .filter(({ f }) => !isRemoteStop(f))
+      .map(({ idx }) => idx);
+    for (let k = 0; k < physicalIndices.length - 1; k++) {
+      const fromIdx = physicalIndices[k];
+      const toIdx = physicalIndices[k + 1];
+      const arcPoints = buildBezierArc(
+        [footprints[fromIdx].lat, footprints[fromIdx].lng],
+        [footprints[toIdx].lat, footprints[toIdx].lng]
+      );
+      const line = L.polyline(arcPoints, {
+        color: "#e11d48",
+        weight: 1.8,
+        dashArray: "5, 8",
+        opacity: 0.25,
+      }).addTo(map);
+      polylinesRef.current.push({ line, fromIdx, toIdx });
     }
 
+    // 云端双城连线：专属紫色虚线弧线 + 两座家乡端点标
+    remoteOverlaysRef.current = [];
+    footprints.forEach((item, idx) => {
+      if (!item.remote_link?.from || !item.remote_link?.to) return;
+      const { from, to } = item.remote_link;
+      const arcPts = buildBezierArc([from.lat, from.lng], [to.lat, to.lng], 44);
+      const line = L.polyline(arcPts, {
+        color: "#8b5cf6",
+        weight: 2,
+        dashArray: "4, 7",
+        opacity: 0.24,
+      }).addTo(map);
+      const fromMarker = L.marker([from.lat, from.lng], {
+        icon: createRemoteEndpointIcon(from.name, false, false),
+      }).addTo(map);
+      const toMarker = L.marker([to.lat, to.lng], {
+        icon: createRemoteEndpointIcon(to.name, false, false),
+      }).addTo(map);
+      fromMarker.on("click", () => selectCity(idx));
+      toMarker.on("click", () => selectCity(idx));
+      remoteOverlaysRef.current.push({
+        idx,
+        line,
+        fromMarker,
+        toMarker,
+        fromName: from.name,
+        toName: to.name,
+      });
+    });
+
     markersRef.current = footprints.map((item, idx) => {
-      const marker = L.marker([item.lat, item.lng], {
-        icon: createPinIcon(idx === 0, item.city, isHomeCity(item)),
+      const [lat, lng] = getStopLatLng(item);
+      const marker = L.marker([lat, lng], {
+        icon: createPinIcon(idx === 0, item.city, isHomeCity(item), idx === 0, false, isRemoteStop(item)),
+        zIndexOffset: idx === 0 ? 800 : 100,
       }).addTo(map);
 
       marker.on("click", () => selectCity(idx));
       return marker;
     });
 
+    mapRef.current = map;
+
     if (footprints.length > 1) {
+      const hasTrips = footprints.some((f) => Boolean(f.trip));
       const bottomPad = Math.min(185, Math.round(map.getSize().y * 0.4));
-      const bounds = L.latLngBounds(footprints.map((f) => [f.lat, f.lng]));
+      const allPts = [];
+      footprints.forEach((f) => {
+        allPts.push(getStopLatLng(f));
+        if (f.remote_link?.from && f.remote_link?.to) {
+          allPts.push([f.remote_link.from.lat, f.remote_link.from.lng]);
+          allPts.push([f.remote_link.to.lat, f.remote_link.to.lng]);
+        }
+      });
+      const bounds = L.latLngBounds(allPts);
       map.fitBounds(bounds, {
-        paddingTopLeft: [44, 68],
+        paddingTopLeft: [44, hasTrips ? 96 : 68],
         paddingBottomRight: [44, bottomPad],
         maxZoom: 7,
       });
     }
 
-    mapRef.current = map;
+    // 根据初始缩放层级和后续缩放变化，自动切换圆点/文字胶囊
+    syncMapStyles(map.getZoom());
+    const handleZoomEnd = () => syncMapStyles(map.getZoom());
+    map.on("zoomend", handleZoomEnd);
 
     return () => {
+      map.off("zoomend", handleZoomEnd);
       clearFlightAnimation();
       map.stop();
       map.remove();
       mapRef.current = null;
       markersRef.current = [];
+      polylinesRef.current = [];
+      remoteOverlaysRef.current = [];
       isFirstRenderRef.current = true;
       prevIndexRef.current = 0;
+      activeIndexRef.current = 0;
+      activeTripRef.current = "ALL";
     };
   }, [footprints]);
 
   // 选中地点变化时：三段式电影运镜（框选整条弧线 -> 纸飞机慢飞 -> 抵达轻推）
   useEffect(() => {
+    activeIndexRef.current = activeIndex;
     if (isFirstRenderRef.current) {
       isFirstRenderRef.current = false;
       prevIndexRef.current = activeIndex;
@@ -302,22 +511,41 @@ export default function LoveMap({ footprints = [] }) {
     const map = mapRef.current;
     if (!map || !active) return;
 
+    // 切换篇章时已通过 flyToBounds 聚焦，跳过单城飞行动画
+    if (skipNextFlightRef.current) {
+      skipNextFlightRef.current = false;
+      prevIndexRef.current = activeIndex;
+      syncMapStyles();
+      return;
+    }
+
     const prevIdx = prevIndexRef.current;
     const prev = footprints[prevIdx];
     prevIndexRef.current = activeIndex;
 
     // 更新图钉高亮状态
-    markersRef.current.forEach((marker, idx) => {
-      const item = footprints[idx];
-      marker.setIcon(createPinIcon(idx === activeIndex, item.city, isHomeCity(item)));
-    });
+    syncMapStyles();
 
     clearFlightAnimation();
     map.stop();
 
+    // 若选中的是云端双城连线节点，温柔框选两座家乡与整条紫色连线
+    if (active.remote_link?.from && active.remote_link?.to) {
+      const { from, to } = active.remote_link;
+      const arcPts = buildBezierArc([from.lat, from.lng], [to.lat, to.lng], 32);
+      const bottomPad = Math.min(190, Math.round(map.getSize().y * 0.42));
+      map.flyToBounds(L.latLngBounds(arcPts), {
+        paddingTopLeft: [48, 96],
+        paddingBottomRight: [48, bottomPad],
+        maxZoom: 7.5,
+        duration: 1.0,
+      });
+      return;
+    }
+
     // 如果点的是当前所在城市，仅温柔居中
-    if (!prev || prevIdx === activeIndex) {
-      map.flyTo([active.lat, active.lng], Math.max(map.getZoom(), 8), {
+    if (!prev || prevIdx === activeIndex || isRemoteStop(prev)) {
+      map.flyTo(getStopLatLng(active), Math.max(map.getZoom(), 7.5), {
         duration: 0.9,
         easeLinearity: 0.35,
       });
@@ -412,14 +640,19 @@ export default function LoveMap({ footprints = [] }) {
     }, FLIGHT_CONFIG.frameMs);
   }, [activeIndex, focusTick, footprints, active]);
 
-  // 自动漫游模式
+  // 自动漫游模式（按当前选中的篇章顺序巡游）
   useEffect(() => {
-    if (!isTouring || footprints.length <= 1) return;
+    if (!isTouring || visibleIndices.length <= 1) return;
     const timer = setInterval(() => {
-      setActiveIndex((prev) => (prev + 1) % footprints.length);
+      setActiveIndex((prev) => {
+        const pos = visibleIndices.indexOf(prev);
+        const nextIdx = visibleIndices[(pos + 1) % visibleIndices.length];
+        activeIndexRef.current = nextIdx;
+        return nextIdx;
+      });
     }, FLIGHT_CONFIG.tourIntervalMs);
     return () => clearInterval(timer);
-  }, [isTouring, footprints.length]);
+  }, [isTouring, activeTrip, footprints.length]);
 
   if (!active) return null;
 
@@ -428,6 +661,13 @@ export default function LoveMap({ footprints = [] }) {
       <style>{`
         .love-map-box .leaflet-container {
           background: #f6ecee !important;
+        }
+        .love-hide-scroll {
+          scrollbar-width: none;
+          -ms-overflow-style: none;
+        }
+        .love-hide-scroll::-webkit-scrollbar {
+          display: none;
         }
         .love-map-box .leaflet-tile-pane {
           opacity: 0.9;
@@ -554,44 +794,67 @@ export default function LoveMap({ footprints = [] }) {
       >
         <div ref={mapContainerRef} style={{ width: "100%", height: "100%" }} />
 
-        {/* 左上角：全景 + 自动漫游 + 城市胶囊 */}
+        {/* 顶部控制栏：第 1 行全景/漫游/旅程篇章，第 2 行当前篇章城市 */}
         <div
           style={{
             position: "absolute",
-            top: "14px",
-            left: "14px",
-            right: "14px",
+            top: "12px",
+            left: "12px",
+            right: "12px",
             zIndex: 1000,
             display: "flex",
-            gap: "8px",
-            overflowX: "auto",
-            paddingBottom: "2px",
+            flexDirection: "column",
+            gap: "6px",
           }}
         >
-          <button type="button" onClick={fitAll} style={pillStyle(false)}>
-            🌏 全景
-          </button>
-
-          {footprints.length > 1 && (
-            <button
-              type="button"
-              onClick={() => setIsTouring((t) => !t)}
-              style={pillStyle(isTouring)}
-            >
-              {isTouring ? "⏸ 暂停漫游" : "▶ 重温这一年"}
+          <div
+            className="love-hide-scroll"
+            style={{ display: "flex", gap: "6px", overflowX: "auto", paddingBottom: "1px" }}
+          >
+            <button type="button" onClick={fitAll} style={tripPillStyle(activeTrip === "ALL" && !isTouring)}>
+              🌏 全景
             </button>
-          )}
 
-          {footprints.map((item, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => selectCity(idx)}
-              style={pillStyle(idx === activeIndex && !isTouring)}
-            >
-              {isHomeCity(item) ? "🏠" : "♥"} {item.city}
-            </button>
-          ))}
+            {visibleIndices.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setIsTouring((t) => !t)}
+                style={tripPillStyle(isTouring)}
+              >
+                {isTouring ? "⏸ 暂停" : "▶ 重温"}
+              </button>
+            )}
+
+            {trips.map((tripName) => (
+              <button
+                key={tripName}
+                type="button"
+                onClick={() => selectTrip(tripName)}
+                style={tripPillStyle(activeTrip === tripName)}
+              >
+                {tripName}
+              </button>
+            ))}
+          </div>
+
+          <div
+            className="love-hide-scroll"
+            style={{ display: "flex", gap: "6px", overflowX: "auto", paddingBottom: "2px" }}
+          >
+            {visibleIndices.map((idx) => {
+              const item = footprints[idx];
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => selectCity(idx)}
+                  style={pillStyle(idx === activeIndex && !isTouring)}
+                >
+                  {isRemoteStop(item) ? "📱" : isHomeCity(item) ? "🏠" : "♥"} {item.city}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* 底部：悬浮毛玻璃卡片 */}
@@ -624,11 +887,39 @@ export default function LoveMap({ footprints = [] }) {
             {active.summary}
           </p>
 
-          {photos.length > 0 && (
-            <div style={{ display: "flex", gap: "10px", overflowX: "auto", paddingBottom: "2px" }}>
-              {photos.map((p, pIdx) => (
+          {photoGroups.length > 1 && (
+            <div
+              className="love-hide-scroll"
+              style={{ display: "flex", gap: "6px", overflowX: "auto", marginBottom: "8px", paddingBottom: "1px" }}
+            >
+              {photoGroups.map((g) => {
+                const count = photos.filter((p) => p.group === g).length;
+                return (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => {
+                      setActivePhotoGroup(g);
+                      setModalPhotoIdx(null);
+                      photoStripRef.current?.scrollTo({ left: 0, behavior: "smooth" });
+                    }}
+                    style={photoGroupPillStyle(g === currentPhotoGroup)}
+                  >
+                    {g} · {count}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {displayedPhotos.length > 0 && (
+            <div
+              ref={photoStripRef}
+              style={{ display: "flex", gap: "10px", overflowX: "auto", paddingBottom: "2px" }}
+            >
+              {displayedPhotos.map((p, pIdx) => (
                 <button
-                  key={pIdx}
+                  key={p.filename || pIdx}
                   type="button"
                   onClick={() => openPolaroid(pIdx)}
                   style={{
@@ -835,13 +1126,13 @@ export default function LoveMap({ footprints = [] }) {
             onClick={(e) => e.stopPropagation()}
             style={{ marginTop: "20px", display: "flex", gap: "18px", alignItems: "center" }}
           >
-            {photos.length > 1 && (
+            {displayedPhotos.length > 1 && (
               <button
                 type="button"
                 aria-label="上一张"
                 onClick={() => {
                   setIsFlipped(false);
-                  setModalPhotoIdx((modalPhotoIdx - 1 + photos.length) % photos.length);
+                  setModalPhotoIdx((modalPhotoIdx - 1 + displayedPhotos.length) % displayedPhotos.length);
                 }}
                 style={modalBtnStyle}
               >
@@ -856,13 +1147,13 @@ export default function LoveMap({ footprints = [] }) {
             >
               ✕
             </button>
-            {photos.length > 1 && (
+            {displayedPhotos.length > 1 && (
               <button
                 type="button"
                 aria-label="下一张"
                 onClick={() => {
                   setIsFlipped(false);
-                  setModalPhotoIdx((modalPhotoIdx + 1) % photos.length);
+                  setModalPhotoIdx((modalPhotoIdx + 1) % displayedPhotos.length);
                 }}
                 style={modalBtnStyle}
               >
@@ -876,10 +1167,40 @@ export default function LoveMap({ footprints = [] }) {
   );
 }
 
+function photoGroupPillStyle(selected) {
+  return {
+    flexShrink: 0,
+    padding: "3px 9px",
+    borderRadius: "999px",
+    border: selected ? "1px solid #e11d48" : "1px solid #fecdd3",
+    background: selected ? "#ffe4e6" : "rgba(255, 255, 255, 0.85)",
+    color: selected ? "#9f1239" : "#6b7280",
+    fontSize: "11px",
+    fontWeight: selected ? 700 : 500,
+    cursor: "pointer",
+  };
+}
+
+function tripPillStyle(selected) {
+  return {
+    flexShrink: 0,
+    padding: "5px 11px",
+    borderRadius: "999px",
+    border: selected ? "1px solid #9f1239" : "1px solid rgba(254, 205, 211, 0.85)",
+    background: selected ? "#9f1239" : "rgba(255, 241, 242, 0.92)",
+    backdropFilter: "blur(8px)",
+    color: selected ? "#ffffff" : "#881337",
+    fontSize: "11px",
+    fontWeight: 700,
+    cursor: "pointer",
+    boxShadow: "0 2px 6px rgba(0,0,0,0.06)",
+  };
+}
+
 function pillStyle(selected) {
   return {
     flexShrink: 0,
-    padding: "6px 13px",
+    padding: "5px 11px",
     borderRadius: "999px",
     border: selected ? "1px solid #e11d48" : "1px solid rgba(254, 205, 211, 0.9)",
     background: selected ? "#e11d48" : "rgba(255, 255, 255, 0.92)",
@@ -909,12 +1230,118 @@ const modalBtnStyle = {
   backdropFilter: "blur(6px)",
 };
 
-function createPinIcon(isActive, label, isHome = false) {
-  const icon = isHome ? "🏠" : "♥";
-  const bg = isActive ? "#e11d48" : isHome ? "#fffbeb" : "#ffffff";
-  const color = isActive ? "#ffffff" : isHome ? "#92400e" : "#9f1239";
-  const borderColor = isHome ? "#f59e0b" : "#e11d48";
-  const shadow = isHome
+function createRemoteEndpointIcon(name, showLabel = false, muted = false) {
+  if (!showLabel) {
+    const size = muted ? 6 : 8;
+    const bg = muted ? "rgba(139, 92, 246, 0.25)" : "rgba(139, 92, 246, 0.72)";
+    return L.divIcon({
+      className: "",
+      html: `
+        <div style="
+          width:20px;height:20px;
+          display:flex;align-items:center;justify-content:center;
+          transform:translate(-50%,-50%);
+          cursor:pointer;
+        ">
+          <div style="
+            width:${size}px;height:${size}px;
+            border-radius:50%;
+            background:${bg};
+            border:1.5px solid #ffffff;
+          "></div>
+        </div>
+      `,
+      iconSize: [0, 0],
+    });
+  }
+
+  return L.divIcon({
+    className: "",
+    html: `
+      <div style="
+        width:max-content;
+        display:flex;align-items:center;gap:4px;
+        padding:4px 9px;border-radius:999px;
+        background:#f5f3ff;
+        color:#5b21b6;
+        border:1.5px solid #8b5cf6;
+        font-size:11px;font-weight:700;white-space:nowrap;
+        box-shadow:0 3px 10px rgba(139, 92, 246, 0.28);
+        transform:translate(-50%,-50%);
+      ">
+        📍 ${name}
+      </div>
+    `,
+    iconSize: [0, 0],
+  });
+}
+
+function createPinIcon(isActive, label, isHome = false, showLabel = true, muted = false, isRemote = false) {
+  // 仅显示小圆点（全景防重叠 / 非当前篇章淡化）
+  if (!showLabel) {
+    const size = muted ? 7 : isHome || isRemote ? 13 : 11;
+    const bg = muted
+      ? isRemote
+        ? "rgba(139, 92, 246, 0.32)"
+        : "rgba(225, 29, 72, 0.35)"
+      : isRemote
+      ? "#8b5cf6"
+      : isHome
+      ? "#f59e0b"
+      : "#e11d48";
+    const ring = muted ? "1.5px solid rgba(255,255,255,0.65)" : "2.5px solid #ffffff";
+    const shadow = muted
+      ? "none"
+      : isRemote
+      ? "0 2px 10px rgba(139, 92, 246, 0.55)"
+      : isHome
+      ? "0 2px 8px rgba(245, 158, 11, 0.55)"
+      : "0 2px 8px rgba(225, 29, 72, 0.45)";
+
+    return L.divIcon({
+      className: "",
+      html: `
+        <div style="
+          width:26px;height:26px;
+          display:flex;align-items:center;justify-content:center;
+          transform:translate(-50%,-50%);
+          cursor:pointer;
+        ">
+          <div style="
+            width:${size}px;height:${size}px;
+            border-radius:50%;
+            background:${bg};
+            border:${ring};
+            box-shadow:${shadow};
+            transition:transform 0.2s ease;
+          "></div>
+        </div>
+      `,
+      iconSize: [0, 0],
+    });
+  }
+
+  const icon = isRemote ? "📱" : isHome ? "🏠" : "♥";
+  const bg = isActive
+    ? isRemote
+      ? "#7c3aed"
+      : "#e11d48"
+    : isRemote
+    ? "#f5f3ff"
+    : isHome
+    ? "#fffbeb"
+    : "#ffffff";
+  const color = isActive
+    ? "#ffffff"
+    : isRemote
+    ? "#5b21b6"
+    : isHome
+    ? "#92400e"
+    : "#9f1239";
+  const borderColor = isRemote ? "#8b5cf6" : isHome ? "#f59e0b" : "#e11d48";
+  const shadow = isRemote
+    ? "0 4px 14px rgba(124, 58, 237, 0.35)"
+    : isHome
     ? "0 4px 12px rgba(245, 158, 11, 0.32)"
     : "0 4px 12px rgba(225, 29, 72, 0.3)";
 
