@@ -426,7 +426,7 @@ export default function LoveLetterSection({
           const scale = Math.min(maxSigW / sigImg.width, maxSigH / sigImg.height, 1);
           const drawW = sigImg.width * scale;
           const drawH = sigImg.height * scale;
-          const sigCy = rightCy + 102;
+          const sigCy = rightCy + 108;
 
           // 签字区细线
           ctx.save();
@@ -441,13 +441,6 @@ export default function LoveLetterSection({
           ctx.translate(rightCx, sigCy);
           ctx.rotate((-3 * Math.PI) / 180);
           ctx.drawImage(sigImg, -drawW / 2, -drawH / 2, drawW, drawH);
-          ctx.restore();
-
-          ctx.save();
-          ctx.fillStyle = "rgba(159, 18, 57, 0.52)";
-          ctx.textAlign = "center";
-          ctx.font = "600 12px -apple-system, BlinkMacSystemFont, sans-serif";
-          ctx.fillText("SIGNED BY HOLDER", rightCx, sigCy + 55);
           ctx.restore();
         } catch {
           // 签名图加载失败时不影响票根导出
