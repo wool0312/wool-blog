@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { animate, stagger } from "animejs";
 
 const HOLD_MS = 1000;
@@ -38,6 +39,7 @@ export default function LoveLetterSection({
 
   const [stampedDate, setStampedDate] = useState(null);
   const [exportImgUrl, setExportImgUrl] = useState(null);
+  const [mounted, setMounted] = useState(false);
 
   const holdRafRef = useRef(null);
   const holdStartRef = useRef(0);
@@ -46,6 +48,7 @@ export default function LoveLetterSection({
   const notifiedSavedRef = useRef(false);
 
   useEffect(() => {
+    setMounted(true);
     return () => {
       if (holdRafRef.current) cancelAnimationFrame(holdRafRef.current);
     };
@@ -599,82 +602,87 @@ export default function LoveLetterSection({
         </div>
       )}
 
-      {/* 高清票根预览弹窗 */}
-      {exportImgUrl && (
-        <div
-          onClick={handleCloseExportModal}
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 3000,
-            background: "rgba(38, 6, 18, 0.78)",
-            backdropFilter: "blur(8px)",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "20px",
-          }}
-        >
+      {/* 高清票根预览弹窗：通过 Portal 挂到 body，避免受外层 transform 影响而偏移 */}
+      {mounted &&
+        exportImgUrl &&
+        createPortal(
           <div
-            onClick={(e) => e.stopPropagation()}
+            onClick={handleCloseExportModal}
             style={{
-              width: "min(360px, 100%)",
+              position: "fixed",
+              inset: 0,
+              zIndex: 9000,
+              background: "rgba(38, 6, 18, 0.8)",
+              backdropFilter: "blur(8px)",
+              WebkitBackdropFilter: "blur(8px)",
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
-              gap: "14px",
+              justifyContent: "center",
+              padding: "20px",
+              boxSizing: "border-box",
             }}
           >
-            <img
-              src={exportImgUrl}
-              alt="一周年纪念电子票根"
+            <div
+              onClick={(e) => e.stopPropagation()}
               style={{
-                width: "100%",
-                borderRadius: "14px",
-                boxShadow: "0 20px 50px rgba(0, 0, 0, 0.45)",
-                display: "block",
+                width: "min(360px, 100%)",
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: "14px",
               }}
-            />
-            <p style={{ margin: 0, fontSize: "12px", color: "rgba(255, 241, 242, 0.85)" }}>
-              长按上方票根图片即可保存到手机相册
-            </p>
-            <div style={{ display: "flex", gap: "12px" }}>
-              <a
-                href={exportImgUrl}
-                download={`anniversary-ticket-${stampedDate || "1st"}.png`}
+            >
+              <img
+                src={exportImgUrl}
+                alt="一周年纪念电子票根"
                 style={{
-                  padding: "8px 18px",
-                  borderRadius: "999px",
-                  background: "#e11d48",
-                  color: "#ffffff",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  textDecoration: "none",
+                  width: "100%",
+                  borderRadius: "14px",
+                  boxShadow: "0 20px 50px rgba(0, 0, 0, 0.45)",
+                  display: "block",
                 }}
-              >
-                直接下载
-              </a>
-              <button
-                type="button"
-                onClick={handleCloseExportModal}
-                style={{
-                  padding: "8px 18px",
-                  borderRadius: "999px",
-                  border: "1px solid rgba(255,255,255,0.35)",
-                  background: "rgba(255,255,255,0.16)",
-                  color: "#ffffff",
-                  fontSize: "13px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                关闭
-              </button>
+              />
+              <p style={{ margin: 0, fontSize: "12px", color: "rgba(255, 241, 242, 0.85)" }}>
+                长按上方票根图片即可保存到手机相册
+              </p>
+              <div style={{ display: "flex", gap: "12px" }}>
+                <a
+                  href={exportImgUrl}
+                  download={`anniversary-ticket-${stampedDate || "1st"}.png`}
+                  style={{
+                    padding: "8px 18px",
+                    borderRadius: "999px",
+                    background: "#e11d48",
+                    color: "#ffffff",
+                    fontSize: "13px",
+                    fontWeight: 600,
+                    textDecoration: "none",
+                  }}
+                >
+                  直接下载
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCloseExportModal}
+                  style={{
+                    padding: "8px 18px",
+                    borderRadius: "999px",
+                    border: "1px solid rgba(255,255,255,0.35)",
+                    background: "rgba(255,255,255,0.16)",
+                    color: "#ffffff",
+                    fontSize: "13px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  关闭
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
