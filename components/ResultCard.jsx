@@ -7,9 +7,11 @@ import LoveOverloadEffect from "./LoveOverloadEffect.jsx";
 export default function ResultCard({ result, onOpenHistory }) {
   const cardRef = useRef(null);
   const scoreRef = useRef(null);
+  const scoreGridRef = useRef(null);
   const [overloadActive, setOverloadActive] = useState(false);
 
   const isEasterEgg = Boolean(result?.easter_egg);
+  const hasMemojiEgg = Boolean(result?.easter_egg_type);
 
   useEffect(() => {
     animate(cardRef.current, {
@@ -22,11 +24,17 @@ export default function ResultCard({ result, onOpenHistory }) {
 
   useEffect(() => {
     if (!result || isEasterEgg || !scoreRef.current) return;
+    if (!hasMemojiEgg) {
+      (scoreGridRef.current || scoreRef.current).scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
     animate(scoreRef.current, {
       innerHTML: scrambleText({ chars: "0-9" }),
       duration: 900,
     });
-  }, [result, isEasterEgg]);
+  }, [result, isEasterEgg, hasMemojiEgg]);
 
   useEffect(() => {
     setOverloadActive(isEasterEgg);
@@ -55,7 +63,7 @@ export default function ResultCard({ result, onOpenHistory }) {
               <span>拼音</span>
               <p>{result.pinyin}</p>
             </div>
-            <div className="result-grid">
+            <div ref={scoreGridRef} className="result-grid">
               <div className="result-badge">
                 <span>情感分数</span>
                 <strong data-score ref={scoreRef}>
