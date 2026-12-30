@@ -27,6 +27,55 @@ function safeVibrate(pattern) {
   }
 }
 
+function loadImageFromUrl(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+
+// 将签字板笔迹按实际内容裁切为紧凑透明 PNG，避免写偏或写太小
+function exportTrimmedSignature(canvas) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const { width, height } = canvas;
+  const data = ctx.getImageData(0, 0, width, height).data;
+
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (data[(y * width + x) * 4 + 3] > 10) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) return null;
+
+  const pad = Math.round(Math.max(width, height) * 0.03);
+  const sx = Math.max(0, minX - pad);
+  const sy = Math.max(0, minY - pad);
+  const sw = Math.min(width - sx, maxX - minX + 1 + pad * 2);
+  const sh = Math.min(height - sy, maxY - minY + 1 + pad * 2);
+
+  const out = document.createElement("canvas");
+  out.width = sw;
+  out.height = sh;
+  const outCtx = out.getContext("2d");
+  if (!outCtx) return null;
+  outCtx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+  return out.toDataURL("image/png");
+}
+
 export default function LoveLetterSection({
   letter = {},
   startDate = "",
@@ -38,6 +87,9 @@ export default function LoveLetterSection({
   const [isHolding, setIsHolding] = useState(false);
 
   const [stampedDate, setStampedDate] = useState(null);
+  const [signModalOpen, setSignModalOpen] = useState(false);
+  const [hasDrawn, setHasDrawn] = useState(false);
+  const [signatureImgUrl, setSignatureImgUrl] = useState(null);
   const [exportImgUrl, setExportImgUrl] = useState(null);
   const [mounted, setMounted] = useState(false);
 
@@ -46,6 +98,10 @@ export default function LoveLetterSection({
   const letterPaperRef = useRef(null);
   const hasExportedRef = useRef(false);
   const notifiedSavedRef = useRef(false);
+  const signCanvasRef = useRef(null);
+  const drawingRef = useRef(false);
+  const lastPointRef = useRef(null);
+  const lastMidRef = useRef(null);
 
   useEffect(() => {
     setMounted(true);
@@ -105,13 +161,128 @@ export default function LoveLetterSection({
     setHoldProgress(0);
   }
 
-  function handleStamp() {
-    if (stampedDate) return;
+  // 打开签字弹窗时初始化高分屏 Canvas
+  useEffect(() => {
+    if (!signModalOpen) return;
+    const canvas = signCanvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 2, 3);
+    canvas.width = Math.max(1, Math.round(rect.width * dpr));
+    canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.strokeStyle = "#6b122c";
+      ctx.lineWidth = 2.8;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+    }
+    setHasDrawn(false);
+    drawingRef.current = false;
+    lastPointRef.current = null;
+    lastMidRef.current = null;
+  }, [signModalOpen]);
+
+  function getCanvasPoint(e) {
+    const canvas = signCanvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
+    };
+  }
+
+  function handleSignPointerDown(e) {
+    const canvas = signCanvasRef.current;
+    if (!canvas) return;
+    e.preventDefault();
+    canvas.setPointerCapture?.(e.pointerId);
+    const pt = getCanvasPoint(e);
+    drawingRef.current = true;
+    lastPointRef.current = pt;
+    lastMidRef.current = pt;
+    setHasDrawn(true);
+
+    // 轻点也能落墨
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = "#6b122c";
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function handleSignPointerMove(e) {
+    if (!drawingRef.current) return;
+    const canvas = signCanvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!ctx || !lastPointRef.current || !lastMidRef.current) return;
+    e.preventDefault();
+
+    const pt = getCanvasPoint(e);
+    const mid = {
+      x: (lastPointRef.current.x + pt.x) / 2,
+      y: (lastPointRef.current.y + pt.y) / 2,
+    };
+    ctx.beginPath();
+    ctx.moveTo(lastMidRef.current.x, lastMidRef.current.y);
+    ctx.quadraticCurveTo(lastPointRef.current.x, lastPointRef.current.y, mid.x, mid.y);
+    ctx.stroke();
+
+    lastPointRef.current = pt;
+    lastMidRef.current = mid;
+  }
+
+  function handleSignPointerUp(e) {
+    if (!drawingRef.current) return;
+    const ctx = signCanvasRef.current?.getContext("2d");
+    if (ctx && lastMidRef.current && lastPointRef.current) {
+      ctx.beginPath();
+      ctx.moveTo(lastMidRef.current.x, lastMidRef.current.y);
+      ctx.lineTo(lastPointRef.current.x, lastPointRef.current.y);
+      ctx.stroke();
+    }
+    drawingRef.current = false;
+    lastPointRef.current = null;
+    lastMidRef.current = null;
+    try {
+      signCanvasRef.current?.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // 忽略释放异常
+    }
+  }
+
+  function handleClearSignature() {
+    const canvas = signCanvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+    setHasDrawn(false);
+  }
+
+  function handleConfirmSignature() {
+    const canvas = signCanvasRef.current;
+    const trimmed = canvas ? exportTrimmedSignature(canvas) : null;
+    if (!trimmed) return;
+    setSignatureImgUrl(trimmed);
+    setSignModalOpen(false);
     safeVibrate(28);
     setStampedDate(getTodayDotDate());
   }
 
-  function handleExportTicket() {
+  function handleStamp() {
+    if (stampedDate) return;
+    safeVibrate(14);
+    setSignModalOpen(true);
+  }
+
+  async function handleExportTicket() {
     const W = 1080;
     const H = 560;
     const canvas = document.createElement("canvas");
@@ -214,35 +385,74 @@ export default function LoveLetterSection({
     const rightCy = padY + cardH / 2;
 
     if (stampedDate) {
+      const stampCy = signatureImgUrl ? rightCy - 46 : rightCy;
+      const stampR = signatureImgUrl ? 84 : 96;
+
       ctx.save();
-      ctx.translate(rightCx, rightCy);
+      ctx.translate(rightCx, stampCy);
       ctx.rotate((-12 * Math.PI) / 180);
 
       ctx.strokeStyle = "rgba(190, 18, 60, 0.82)";
-      ctx.lineWidth = 4.5;
+      ctx.lineWidth = 4.2;
       ctx.beginPath();
-      ctx.arc(0, 0, 96, 0, Math.PI * 2);
+      ctx.arc(0, 0, stampR, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.strokeStyle = "rgba(190, 18, 60, 0.55)";
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.6;
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
-      ctx.arc(0, 0, 84, 0, Math.PI * 2);
+      ctx.arc(0, 0, stampR - 11, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
 
       ctx.fillStyle = "rgba(190, 18, 60, 0.86)";
       ctx.textAlign = "center";
-      ctx.font = "800 18px -apple-system, BlinkMacSystemFont, sans-serif";
-      ctx.fillText("★ VALIDATED ★", 0, -26);
+      ctx.font = "800 16px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText("★ VALIDATED ★", 0, -23);
 
-      ctx.font = '700 24px "Noto Serif SC", "Songti SC", serif';
-      ctx.fillText("一周年已核销", 0, 10);
+      ctx.font = '700 22px "Noto Serif SC", "Songti SC", serif';
+      ctx.fillText("一周年已核销", 0, 9);
 
-      ctx.font = "700 17px ui-monospace, SFMono-Regular, monospace";
-      ctx.fillText(stampedDate, 0, 44);
+      ctx.font = "700 15px ui-monospace, SFMono-Regular, monospace";
+      ctx.fillText(stampedDate, 0, 40);
       ctx.restore();
+
+      if (signatureImgUrl) {
+        try {
+          const sigImg = await loadImageFromUrl(signatureImgUrl);
+          const maxSigW = 200;
+          const maxSigH = 74;
+          const scale = Math.min(maxSigW / sigImg.width, maxSigH / sigImg.height, 1);
+          const drawW = sigImg.width * scale;
+          const drawH = sigImg.height * scale;
+          const sigCy = rightCy + 102;
+
+          // 签字区细线
+          ctx.save();
+          ctx.strokeStyle = "rgba(159, 18, 57, 0.22)";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(rightCx - 98, sigCy + 36);
+          ctx.lineTo(rightCx + 98, sigCy + 36);
+          ctx.stroke();
+
+          // 亲笔手写签名
+          ctx.translate(rightCx, sigCy);
+          ctx.rotate((-3 * Math.PI) / 180);
+          ctx.drawImage(sigImg, -drawW / 2, -drawH / 2, drawW, drawH);
+          ctx.restore();
+
+          ctx.save();
+          ctx.fillStyle = "rgba(159, 18, 57, 0.52)";
+          ctx.textAlign = "center";
+          ctx.font = "600 12px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.fillText("SIGNED BY HOLDER", rightCx, sigCy + 55);
+          ctx.restore();
+        } catch {
+          // 签名图加载失败时不影响票根导出
+        }
+      }
     }
 
     hasExportedRef.current = true;
@@ -405,6 +615,26 @@ export default function LoveLetterSection({
         .love-save-ticket-btn:active {
           transform: scale(0.96);
         }
+        .love-stub-right {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          flex-shrink: 0;
+        }
+        .love-stub-sig {
+          margin-top: -4px;
+          max-width: 92px;
+          max-height: 32px;
+          object-fit: contain;
+          mix-blend-mode: multiply;
+          transform: rotate(-4deg);
+          pointer-events: none;
+          animation: loveSigIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both;
+        }
+        @keyframes loveSigIn {
+          from { opacity: 0; transform: rotate(-4deg) translateY(4px) scale(0.94); }
+          to { opacity: 0.92; transform: rotate(-4deg) translateY(0) scale(1); }
+        }
       `}</style>
 
       {/* 状态 A：极简美术纸信封 + 手工火漆印 */}
@@ -560,33 +790,42 @@ export default function LoveLetterSection({
                 </div>
               </div>
 
-              <button
-                type="button"
-                className={`love-stamp-slot ${stampedDate ? "is-stamped" : ""}`}
-                onClick={handleStamp}
-                aria-label={stampedDate ? "已核销" : "轻点核销盖章"}
-              >
-                {stampedDate ? (
-                  <div className="love-ink-stamp">
-                    <span style={{ fontSize: "8px", fontWeight: 800, letterSpacing: "0.06em" }}>
-                      VALIDATED
-                    </span>
-                    <span className="love-serif" style={{ fontSize: "11px", fontWeight: 700, margin: "2px 0" }}>
-                      一周年已核销
-                    </span>
-                    <span style={{ fontSize: "8px", fontFamily: "ui-monospace, monospace", fontWeight: 700 }}>
-                      {stampedDate}
-                    </span>
-                  </div>
-                ) : (
-                  <>
-                    <span style={{ fontSize: "15px", opacity: 0.7 }}>✦</span>
-                    <span style={{ fontSize: "10px", fontWeight: 600, opacity: 0.75, marginTop: "2px" }}>
-                      轻点核销
-                    </span>
-                  </>
+              <div className="love-stub-right">
+                <button
+                  type="button"
+                  className={`love-stamp-slot ${stampedDate ? "is-stamped" : ""}`}
+                  onClick={handleStamp}
+                  aria-label={stampedDate ? "已核销" : "轻点核销盖章"}
+                >
+                  {stampedDate ? (
+                    <div className="love-ink-stamp">
+                      <span style={{ fontSize: "8px", fontWeight: 800, letterSpacing: "0.06em" }}>
+                        VALIDATED
+                      </span>
+                      <span className="love-serif" style={{ fontSize: "11px", fontWeight: 700, margin: "2px 0" }}>
+                        一周年已核销
+                      </span>
+                      <span style={{ fontSize: "8px", fontFamily: "ui-monospace, monospace", fontWeight: 700 }}>
+                        {stampedDate}
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <span style={{ fontSize: "15px", opacity: 0.7 }}>✦</span>
+                      <span style={{ fontSize: "10px", fontWeight: 600, opacity: 0.75, marginTop: "2px" }}>
+                        轻点核销
+                      </span>
+                    </>
+                  )}
+                </button>
+                {stampedDate && signatureImgUrl && (
+                  <img
+                    src={signatureImgUrl}
+                    alt="手写签名"
+                    className="love-stub-sig"
+                  />
                 )}
-              </button>
+              </div>
             </div>
           </div>
 
@@ -601,6 +840,204 @@ export default function LoveLetterSection({
           )}
         </div>
       )}
+
+      {/* 亲笔手写签字弹窗：Portal 挂到 body 保证始终居中 */}
+      {mounted &&
+        signModalOpen &&
+        createPortal(
+          <div
+            onClick={() => setSignModalOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="签下你的名字完成核销"
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 9000,
+              background: "rgba(38, 6, 18, 0.74)",
+              backdropFilter: "blur(8px)",
+              WebkitBackdropFilter: "blur(8px)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "20px",
+              boxSizing: "border-box",
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                position: "relative",
+                width: "min(360px, 100%)",
+                borderRadius: "22px",
+                background: "linear-gradient(165deg, #fffefb 0%, #fff6f8 100%)",
+                border: "1px solid rgba(253, 164, 175, 0.75)",
+                boxShadow: "0 24px 60px rgba(38, 6, 18, 0.36)",
+                padding: "24px 20px 20px",
+                boxSizing: "border-box",
+                textAlign: "center",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setSignModalOpen(false)}
+                aria-label="关闭签字框"
+                style={{
+                  position: "absolute",
+                  top: "14px",
+                  right: "14px",
+                  width: "30px",
+                  height: "30px",
+                  borderRadius: "999px",
+                  border: "none",
+                  background: "rgba(159, 18, 57, 0.08)",
+                  color: "#881337",
+                  fontSize: "16px",
+                  lineHeight: 1,
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                ×
+              </button>
+
+              <p
+                style={{
+                  margin: "0 0 6px",
+                  fontSize: "10px",
+                  fontWeight: 700,
+                  letterSpacing: "0.24em",
+                  color: "#e11d48",
+                }}
+              >
+                SIGN TO VALIDATE
+              </p>
+              <h3
+                className="love-serif"
+                style={{
+                  margin: "0 0 16px",
+                  fontSize: "18px",
+                  fontWeight: 700,
+                  color: "#4c0519",
+                  letterSpacing: "0.04em",
+                }}
+              >
+                签下你的名字，完成核销
+              </h3>
+
+              <div
+                style={{
+                  position: "relative",
+                  width: "100%",
+                  height: "156px",
+                  borderRadius: "14px",
+                  background: "#fffdfb",
+                  border: "1px dashed rgba(225, 29, 72, 0.32)",
+                  overflow: "hidden",
+                }}
+              >
+                {/* 底部引导签字线 */}
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: "absolute",
+                    left: "20px",
+                    right: "20px",
+                    bottom: "32px",
+                    height: "1px",
+                    background: "rgba(159, 18, 57, 0.14)",
+                    pointerEvents: "none",
+                  }}
+                />
+                {!hasDrawn && (
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      fontSize: "13px",
+                      color: "rgba(159, 18, 57, 0.32)",
+                      letterSpacing: "0.1em",
+                      pointerEvents: "none",
+                    }}
+                  >
+                    用手指在这里写下签名…
+                  </span>
+                )}
+                <canvas
+                  ref={signCanvasRef}
+                  onPointerDown={handleSignPointerDown}
+                  onPointerMove={handleSignPointerMove}
+                  onPointerUp={handleSignPointerUp}
+                  onPointerCancel={handleSignPointerUp}
+                  style={{
+                    display: "block",
+                    width: "100%",
+                    height: "100%",
+                    touchAction: "none",
+                    cursor: "crosshair",
+                  }}
+                />
+              </div>
+
+              <div
+                style={{
+                  marginTop: "16px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "10px",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={handleClearSignature}
+                  disabled={!hasDrawn}
+                  style={{
+                    padding: "9px 16px",
+                    borderRadius: "999px",
+                    border: "1px solid rgba(253, 164, 175, 0.85)",
+                    background: "transparent",
+                    color: "#9f1239",
+                    fontSize: "13px",
+                    fontWeight: 600,
+                    cursor: hasDrawn ? "pointer" : "not-allowed",
+                    opacity: hasDrawn ? 0.9 : 0.4,
+                  }}
+                >
+                  重写
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmSignature}
+                  disabled={!hasDrawn}
+                  style={{
+                    flex: 1,
+                    padding: "10px 20px",
+                    borderRadius: "999px",
+                    border: "none",
+                    background: "linear-gradient(135deg, #f43f5e 0%, #e11d48 100%)",
+                    color: "#ffffff",
+                    fontSize: "13px",
+                    fontWeight: 600,
+                    letterSpacing: "0.04em",
+                    cursor: hasDrawn ? "pointer" : "not-allowed",
+                    opacity: hasDrawn ? 1 : 0.45,
+                    boxShadow: hasDrawn ? "0 10px 22px rgba(225, 29, 72, 0.28)" : "none",
+                  }}
+                >
+                  确认盖章核销
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* 高清票根预览弹窗：通过 Portal 挂到 body，避免受外层 transform 影响而偏移 */}
       {mounted &&
