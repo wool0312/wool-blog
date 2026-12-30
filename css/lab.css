@@ -82,6 +82,15 @@
   gap: 14px;
 }
 
+.result-empty {
+  padding: 24px 20px;
+  border-radius: var(--radius-soft);
+  background: var(--surface-soft);
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
 .result-item,
 .result-badge {
   padding: 20px;

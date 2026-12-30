@@ -4,13 +4,21 @@
 // 点按钮就把输入的文字 POST 给 /api/analyze，拿到结果通过 onResult 交给父组件。
 // 请求出问题时用 try/catch 接住，在按钮上方给一行提示，不让界面无声失效。
 // 本地开发从 .env.local 读取后端地址；生产环境留空时通过同域 /api 访问。
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL || "";
 
-export default function InputCard({ onResult }) {
-  const [text, setText] = useState("今天的风很轻，适合把脑海里的想法慢慢写下来。");
+export default function InputCard({ onResult, inputRef, clearSignal }) {
+  const [text, setText] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (clearSignal > 0) {
+      setText("");
+      setError("");
+      inputRef?.current?.focus();
+    }
+  }, [clearSignal, inputRef]);
 
   async function handleAnalyze() {
     setError("");
@@ -43,9 +51,10 @@ export default function InputCard({ onResult }) {
       <form className="lab-form" onSubmit={(e) => e.preventDefault()}>
         <label htmlFor="text-input">文本内容</label>
         <textarea
+          ref={inputRef}
           id="text-input"
           rows="8"
-          placeholder="例如：生活没有标准答案，但每一天都值得认真感受。"
+          placeholder="输入任何你想说的话。"
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
